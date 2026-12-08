@@ -1,0 +1,38 @@
+# netmon settings.
+# Copy this file to netmon.conf (which git ignores), edit it, then rerun:
+#   bash install.sh
+# Every setting is optional. Anything left out falls back to the default
+# in netmon.sh. Tip: you can ask an AI assistant to fill this in for you
+# from your router's admin page, but keep the real file out of git.
+
+# Seconds between probe cycles
+INTERVAL=10
+
+# Other devices on your LAN to ping, space separated: mesh satellites,
+# access points, a NAS. A down/up event is logged when one stops answering.
+# Note which device each IP is so the logs make sense later, for example:
+#   192.168.1.2 = upstairs mesh node
+#   192.168.1.3 = garage mesh node
+LAN_HOSTS="192.168.1.2 192.168.1.3"
+
+# First ISP hop past your router (the "default gateway" on your router's
+# Internet/WAN status page). Leave empty to let netmon find it by traceroute.
+WAN_HOP=""
+
+# Public targets and the resolver used for the "bypass the router's DNS" test
+PUBLIC_IPS="1.1.1.1 8.8.8.8 9.9.9.9"
+DIRECT_DNS="1.1.1.1"
+
+# Your ISP's DNS servers (from the router's WAN status page). Only queried
+# during an outage snapshot, to tell "router DNS proxy died" apart from
+# "ISP DNS died". Leave empty to skip.
+ISP_DNS=""
+
+# Optional overrides for the HTTPS and bare-TCP checks
+# HTTP_URL="https://www.apple.com/library/test/success.html"
+# HTTP_URL2="https://www.google.com/generate_204"
+# TCP_TARGET="1.1.1.1"
+
+# Logs your public IP when it changes (shows whether the WAN lease changed
+# across an outage). Set to 0 to turn off the api.ipify.org lookup.
+TRACK_PUBLIC_IP=1

@@ -1,0 +1,24 @@
+# Your local settings: real IPs, ISP details, device names. Never commit.
+# Copy netmon.conf.example to netmon.conf and edit that.
+netmon.conf
+*.local
+.env*
+
+# Monitor output: contains LAN/public IPs, MAC addresses (ARP table),
+# DHCP leases and timing data from your network.
+logs/
+incidents/
+.state/
+*.csv
+*.log
+
+# Personal notes about your own network
+HANDOFF.md
+NOTES.md
+notes/
+
+# Old script versions and editor/OS cruft
+*.v1
+*.bak
+*.orig
+.DS_Store
