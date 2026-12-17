@@ -22,3 +22,5 @@ notes/
 *.bak
 *.orig
 .DS_Store
+
+__pycache__/
