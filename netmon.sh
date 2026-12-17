@@ -9,6 +9,8 @@
 #   4. public IPs (1.1.1.1 / 8.8.8.8 / 9.9.9.9)  -> is routing to the internet alive?
 #   5. DNS via the router and DNS direct         -> is it only the router's DNS proxy?
 #   6. one HTTPS request                         -> does a real app-level request work?
+#   7. watched client devices (WATCH_DEVICES)    -> do Wi-Fi clients stay connected?
+#      plus a scan for clients that fell back to a self-assigned 169.254 address
 
 PATH=/usr/sbin:/sbin:/usr/bin:/bin
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -28,6 +30,9 @@ HTTP_URL2="https://www.google.com/generate_204"
 TCP_TARGET="1.1.1.1"
 TRACK_PUBLIC_IP=1
 ISP_DNS=""
+WATCH_DEVICES=""
+WATCH_DOWN_AFTER=2
+WATCH_LINK_LOCAL=1
 [ -f "$DIR/netmon.conf" ] && . "$DIR/netmon.conf"
 
 EVENTS="$LOGDIR/events.log"
@@ -74,6 +79,50 @@ http_ok_of() {
 
 readf() {
   [ -f "$1" ] && cat "$1"
+}
+
+watch_targets() {
+  # WATCH_DEVICES="label=host label2=host2" -> prints the hosts
+  for pair in $WATCH_DEVICES; do echo "${pair#*=}"; done
+}
+
+check_watched() {
+  # $1 = ts, $2 = epoch. One row per device per cycle in devices-<date>.csv;
+  # DEVICE_DOWN after WATCH_DOWN_AFTER misses in a row, DEVICE_UP on return.
+  dcsv="$LOGDIR/devices-$(date +%Y-%m-%d).csv"
+  [ -f "$dcsv" ] || echo "ts,device,host,ms" > "$dcsv"
+  for pair in $WATCH_DEVICES; do
+    label="${pair%%=*}"; host="${pair#*=}"
+    ms=$(readf "$TMP/p_$host")
+    echo "$1,$label,$host,$ms" >> "$dcsv"
+    cf="$TMP/w_$label"; sf="$TMP/ws_$label"
+    n=$(readf "$cf"); n=${n:-0}
+    if [ -n "$ms" ]; then
+      if [ "$n" -ge "$WATCH_DOWN_AFTER" ]; then
+        since=$(readf "$sf"); since=${since:-$2}
+        event "DEVICE_UP $label $host (was unreachable for ~$(($2 - since))s)"
+      fi
+      echo 0 > "$cf"
+    else
+      [ "$n" -eq 0 ] && echo "$2" > "$sf"
+      n=$((n + 1)); echo "$n" > "$cf"
+      [ "$n" -eq "$WATCH_DOWN_AFTER" ] && event "DEVICE_DOWN $label $host"
+    fi
+  done
+}
+
+scan_link_local() {
+  # A client that joins Wi-Fi but gets no DHCP lease picks a 169.254.x.x
+  # address. When it announces that address, it shows up in our ARP table.
+  # Log each new MAC/address pair once; repeats mean DHCP is failing for it.
+  seen="$TMP/link_local_seen"; touch "$seen"
+  arp -an 2>/dev/null | awk '$2 ~ /^\(169\.254\./ && $4 ~ /:/ {gsub(/[()]/,"",$2); print $4" "$2}' | sort -u |
+  while read mac ip; do
+    if ! grep -qx "$mac $ip" "$seen"; then
+      echo "$mac $ip" >> "$seen"
+      event "LINK_LOCAL $mac $ip (client has no DHCP lease)"
+    fi
+  done
 }
 
 capture() {
@@ -157,7 +206,7 @@ while :; do
   if [ -n "$gw" ]; then
     probe_ping "$gw" & pids="$pids $!"
     if [ -n "$WAN_HOP" ]; then probe_ping "$WAN_HOP" & pids="$pids $!"; fi
-    for h in $PUBLIC_IPS $LAN_HOSTS; do probe_ping "$h" & pids="$pids $!"; done
+    for h in $PUBLIC_IPS $LAN_HOSTS $(watch_targets); do probe_ping "$h" & pids="$pids $!"; done
     probe_dns router "$gw" & pids="$pids $!"
     probe_dns direct "$DIRECT_DNS" & pids="$pids $!"
     probe_http h "$HTTP_URL" & pids="$pids $!"
@@ -205,6 +254,13 @@ while :; do
     fi
   done
   lan_down=${lan_down#;}
+
+  # Watched client devices (Wi-Fi TVs, laptops, phones). Logged only; they
+  # never change the outage state, since a sleeping phone is not an outage.
+  if [ -n "$gw" ]; then
+    [ -n "$WATCH_DEVICES" ] && check_watched "$ts" "$start"
+    [ "$WATCH_LINK_LOCAL" = "1" ] && scan_link_local
+  fi
 
   # Classify. Order matters: lowest broken layer wins.
   if [ -z "$gw" ]; then                                  state=NO_ROUTE

@@ -14,6 +14,7 @@ Each cycle runs these in parallel:
 4. **Public IPs** (1.1.1.1, 8.8.8.8, 9.9.9.9) — is routing to the internet alive?
 5. **DNS** via the router and direct — is it only the router's DNS proxy?
 6. **HTTPS** to two sites, plus a bare **TCP :443** connect — do real connections work?
+7. **Watched devices** (optional) — do specific Wi-Fi clients, like a TV or a laptop, stay reachable? Plus a scan for clients stuck on a self-assigned `169.254.x.x` address, which means they joined Wi-Fi but never got a DHCP lease.
 
 The result is classified into one state per cycle, lowest broken layer first:
 `NO_ROUTE`, `LAN_DOWN`, `WAN_DOWN`, `DNS_DOWN`, `DNS_ROUTER_DOWN`, `TCP_FAIL`, `HTTP_FAIL`, `DEGRADED`, `OK`.
@@ -46,6 +47,9 @@ Tip: the config is a plain shell file, so it's easy to hand to an AI assistant a
 - `logs/events.log` — outage start/change/end, LAN host down/up, sampling gaps, public IP changes
 - `logs/netmon-YYYY-MM-DD-v2.csv` — one row per cycle with every probe's result
 - `incidents/` — snapshots taken at each incident's start and recovery
+- `logs/devices-YYYY-MM-DD.csv` — one row per watched device per cycle (only if `WATCH_DEVICES` is set)
+
+Run `bash report.sh` (or `bash report.sh 2026-12-17`) for a one-day summary: each watched device's reachability, drop count and drop times, plus the day's outage, device and self-assigned-address events. Watched devices are logged only; they never open an outage, since a sleeping phone isn't one.
 
 All three are gitignored.
 

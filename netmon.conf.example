@@ -36,3 +36,16 @@ ISP_DNS=""
 # Logs your public IP when it changes (shows whether the WAN lease changed
 # across an outage). Set to 0 to turn off the api.ipify.org lookup.
 TRACK_PUBLIC_IP=1
+
+# Client devices to watch (Wi-Fi TVs, laptops, streaming sticks), as
+# label=IP, space separated. Each gets a row per cycle in
+# logs/devices-<date>.csv, plus DEVICE_DOWN / DEVICE_UP events. They never
+# change the outage state. Phones sleep and skip pings, so expect noise.
+# Reserve their IPs in your router so they don't move. Summary: bash report.sh
+#   WATCH_DEVICES="living-room-tv=192.168.1.40 office-imac=192.168.1.41"
+WATCH_DEVICES=""
+# Misses in a row before a DEVICE_DOWN event (2 = about 20 seconds)
+WATCH_DOWN_AFTER=2
+# Log clients that fall back to a self-assigned 169.254.x.x address, a sign
+# they joined Wi-Fi but the router's DHCP never gave them an address.
+WATCH_LINK_LOCAL=1
