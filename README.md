@@ -37,6 +37,8 @@ Don't put it under Desktop, Documents or Downloads: macOS blocks background agen
 
 `install.sh` registers a per-user launchd agent (`local.netmon`) that starts at login and restarts if it dies. Rerun it after changing the config. `uninstall.sh` removes the agent and leaves your logs.
 
+**Make sure macOS lets it start at login.** macOS can block login agents under System Settings > General > Login Items & Extensions > *Allow in the Background*. netmon shows up there as **caffeinate** (or "Unknown Developer"). If that switch is off, netmon runs until the next reboot or logout and then stays stopped. `install.sh` warns you when it's blocked. A macOS update can turn it back off, so check that list after upgrading. To confirm netmon is running, use `launchctl print gui/$(id -u)/local.netmon | grep state`.
+
 ## Configuration
 
 All settings live in `netmon.conf`, which is **gitignored** so your IPs and network layout never get committed. `netmon.conf.example` documents every option with placeholder values. Every setting is optional.

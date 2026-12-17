@@ -49,3 +49,15 @@ tail -5 "$DIR/logs/events.log" 2>/dev/null || echo "(no events yet, check $DIR/l
 echo
 echo "Latest sample:"
 tail -1 "$DIR"/logs/netmon-*.csv 2>/dev/null
+
+# macOS (13+) can block login agents in System Settings. A blocked agent runs
+# now but will not start again after a reboot or logout. Warn if so.
+if command -v sfltool >/dev/null 2>&1; then
+  if sfltool dumpbtm 2>/dev/null | grep -B8 "LaunchAgents/$LABEL.plist" | grep -q "Disposition:.*disallowed"; then
+    echo
+    echo "WARNING: macOS is blocking netmon from starting at login."
+    echo "  Open System Settings > General > Login Items & Extensions, and under"
+    echo "  'Allow in the Background' turn on the item named caffeinate (or"
+    echo "  'Unknown Developer'). Until then netmon stops after every reboot."
+  fi
+fi
