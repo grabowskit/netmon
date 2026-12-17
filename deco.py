@@ -163,7 +163,7 @@ def b64name(v):
 
 
 def node_name(n):
-    return b64name(n.get("custom_nickname") or n.get("nickname") or "") or n.get("mac", "")
+    return (b64name(n.get("custom_nickname") or n.get("nickname") or "") or n.get("mac", "")).strip()
 
 
 def snapshot(d):
