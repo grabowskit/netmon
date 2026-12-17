@@ -15,6 +15,7 @@ Each cycle runs these in parallel:
 5. **DNS** via the router and direct — is it only the router's DNS proxy?
 6. **HTTPS** to two sites, plus a bare **TCP :443** connect — do real connections work?
 7. **Watched devices** (optional) — do specific Wi-Fi clients, like a TV or a laptop, stay reachable? Plus a scan for clients stuck on a self-assigned `169.254.x.x` address, which means they joined Wi-Fi but never got a DHCP lease.
+8. **TP-Link Deco mesh** (optional, needs the Deco password) — which node and band each client is on, and whether each radio on the main Deco is finishing Wi-Fi handshakes. A radio that keeps starting handshakes and finishing none drops every client that tries it, while the internet tests from a wired Mac look perfect.
 
 The result is classified into one state per cycle, lowest broken layer first:
 `NO_ROUTE`, `LAN_DOWN`, `WAN_DOWN`, `DNS_DOWN`, `DNS_ROUTER_DOWN`, `TCP_FAIL`, `HTTP_FAIL`, `DEGRADED`, `OK`.
@@ -48,6 +49,8 @@ Tip: the config is a plain shell file, so it's easy to hand to an AI assistant a
 - `logs/netmon-YYYY-MM-DD-v2.csv` — one row per cycle with every probe's result
 - `incidents/` — snapshots taken at each incident's start and recovery
 - `logs/devices-YYYY-MM-DD.csv` — one row per watched device per cycle (only if `WATCH_DEVICES` is set)
+
+With `DECO_PASSWORD` set, `deco.py --poll` also writes `logs/deco-clients-YYYY-MM-DD.csv` and `logs/deco-wifi-YYYY-MM-DD.csv`. Run `python3 deco.py` to list the mesh nodes and the clients on each, or `python3 deco.py --log` to print the main Deco's system log. It uses the Deco's undocumented local web API (no packages needed), so a firmware update can break it. Tested on Deco XE75, firmware 1.5.0.
 
 Run `bash report.sh` (or `bash report.sh 2026-12-17`) for a one-day summary: each watched device's reachability, drop count and drop times, plus the day's outage, device and self-assigned-address events. Watched devices are logged only; they never open an outage, since a sleeping phone isn't one.
 

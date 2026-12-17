@@ -49,3 +49,16 @@ WATCH_DOWN_AFTER=2
 # Log clients that fall back to a self-assigned 169.254.x.x address, a sign
 # they joined Wi-Fi but the router's DHCP never gave them an address.
 WATCH_LINK_LOCAL=1
+
+# TP-Link Deco mesh only. With the Deco owner password set, netmon runs
+# deco.py --poll every DECO_INTERVAL seconds (in the background). It logs
+# which node and band each client is on (logs/deco-clients-<date>.csv), and
+# reads the main Deco's system log to count Wi-Fi handshakes per radio
+# (logs/deco-wifi-<date>.csv). A DECO_RADIO_STUCK event means a radio keeps
+# starting handshakes and finishing none: clients join and get dropped.
+# The Deco keeps only a few minutes of log, so keep the interval short.
+# Uses the Deco's undocumented local web API; a firmware update may break it.
+# DECO_PASSWORD=""
+# DECO_HOST=""          # main Deco; defaults to the default gateway
+# DECO_INTERVAL=180
+# DECO_STUCK_MIN=10     # handshakes started, none finished = stuck

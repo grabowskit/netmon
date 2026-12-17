@@ -11,6 +11,9 @@
 #   6. one HTTPS request                         -> does a real app-level request work?
 #   7. watched client devices (WATCH_DEVICES)    -> do Wi-Fi clients stay connected?
 #      plus a scan for clients that fell back to a self-assigned 169.254 address
+#   8. TP-Link Deco only (DECO_PASSWORD set): every DECO_INTERVAL seconds,
+#      deco.py --poll logs which node each client is on and whether each
+#      radio is finishing Wi-Fi handshakes
 
 PATH=/usr/sbin:/sbin:/usr/bin:/bin
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -33,6 +36,8 @@ ISP_DNS=""
 WATCH_DEVICES=""
 WATCH_DOWN_AFTER=2
 WATCH_LINK_LOCAL=1
+DECO_PASSWORD=""
+DECO_INTERVAL=180
 [ -f "$DIR/netmon.conf" ] && . "$DIR/netmon.conf"
 
 EVENTS="$LOGDIR/events.log"
@@ -310,6 +315,11 @@ while :; do
     fi
   fi
   last_state="$state"
+
+  # Deco mesh poll, in the background so a slow router never delays sampling
+  if [ -n "$DECO_PASSWORD" ] && [ -n "$gw" ] && [ $((cycle % (DECO_INTERVAL / INTERVAL))) -eq 1 ]; then
+    /usr/bin/python3 -I "$DIR/deco.py" --poll >> "$LOGDIR/deco-errors.log" 2>&1 &
+  fi
 
   # Housekeeping that only makes sense while healthy
   if [ "$state" = "OK" ]; then

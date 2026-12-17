@@ -57,7 +57,16 @@ fi
 
 echo "== Events"
 if [ -f "$EVENTS" ]; then
-  grep "^$DAY " "$EVENTS" | grep -E "DEVICE_|LINK_LOCAL|OUTAGE_|LAN_HOST_|GAP|START" || echo "(none)"
+  grep "^$DAY " "$EVENTS" | grep -E "DEVICE_|LINK_LOCAL|OUTAGE_|LAN_HOST_|DECO_RADIO|DECO_CLIENT_MOVED|GAP|START" || echo "(none)"
 else
   echo "(no events log)"
+fi
+
+WCSV="$DIR/logs/deco-wifi-$DAY.csv"
+if [ -f "$WCSV" ]; then
+  echo
+  echo "== Main Deco Wi-Fi handshakes by radio (started / finished)"
+  tail -n +2 "$WCSV" | awk -F, '{s[$3]+=$4; f[$3]+=$5; d[$3]+=$6; if ($7 != "") { n = split($7, m, ";"); for (i = 1; i <= n; i++) stuck[$3, m[i]] = 1 } }
+    END { for (r in s) { printf "%-6s started %5d  finished %5d  disconnects %5d  stuck clients:", r, s[r], f[r], d[r];
+          for (k in stuck) { split(k, p, SUBSEP); if (p[1] == r) printf " %s", p[2] } print "" } }' | sort
 fi
