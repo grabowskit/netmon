@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from .db import connect, get_db_path, get_netmon_dir
+from .oui import is_private_mac, lookup_maker, normalize_mac
+from .scanner import is_generic_name
+
+MAC_FIND_RE = re.compile(r"\b([0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})\b")
+BAND_LABELS = {"band2_4": "2.4 GHz", "band5": "5 GHz", "band6": "6 GHz", "wired": "wired"}
 
 STATE_LABELS = {
     "OK": ("Home network is healthy", "ok"),
@@ -60,6 +66,108 @@ def _severity_for_event(etype: str) -> str:
     if etype in ("OUTAGE_END", "DECO_RADIO_OK", "LAN_HOST_UP", "DEVICE_UP"):
         return "ok"
     return "info"
+
+
+def _clean_bands(text: str) -> str:
+    out = text
+    for raw, nice in BAND_LABELS.items():
+        out = re.sub(rf"\b{re.escape(raw)}\b", nice, out)
+    return out
+
+
+def _enrich_events(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    """Attach resolved device names, IEEE vendors, links, and clean prose to events."""
+    if not rows:
+        return []
+
+    dev_by_mac: dict[str, dict[str, Any]] = {}
+    for d in conn.execute(
+        "SELECT id, primary_mac, nickname, maker, os_guess, device_type, status, is_private_mac FROM devices"
+    ).fetchall():
+        info = dict(d)
+        dev_by_mac[normalize_mac(info["primary_mac"])] = info
+    for m in conn.execute("SELECT mac, device_id FROM device_macs").fetchall():
+        norm = normalize_mac(m["mac"])
+        if norm not in dev_by_mac:
+            drow = conn.execute(
+                "SELECT id, primary_mac, nickname, maker, os_guess, device_type, status, is_private_mac FROM devices WHERE id = ?",
+                (m["device_id"],),
+            ).fetchone()
+            if drow:
+                dev_by_mac[norm] = dict(drow)
+
+    enriched: list[dict[str, Any]] = []
+    for r in rows:
+        etype = r["event_type"]
+        msg = r["message"]
+        clean_msg = _clean_bands(msg)
+        device_id = None
+        device_label = ""
+        device_meta = ""
+        display_msg = clean_msg
+
+        mac_match = MAC_FIND_RE.search(msg)
+        if mac_match:
+            raw_mac = mac_match.group(1)
+            norm_mac = normalize_mac(raw_mac)
+            dev = dev_by_mac.get(norm_mac)
+            maker = (dev["maker"] if dev and dev.get("maker") else lookup_maker(norm_mac)) or ""
+            priv = bool(dev["is_private_mac"]) if dev else is_private_mac(norm_mac)
+
+            if dev:
+                device_id = dev["id"]
+                nick = dev["nickname"]
+                if is_generic_name(nick) and maker and maker != "Private MAC":
+                    device_label = f"{maker} ({norm_mac[-5:]})"
+                elif maker and maker != "Private MAC" and maker.lower() not in nick.lower():
+                    device_label = f"{nick} ({maker})"
+                elif priv and "private" not in nick.lower():
+                    device_label = f"{nick} (Private MAC)"
+                else:
+                    device_label = nick
+                parts = [p for p in (dev.get("os_guess"), maker if maker and maker != "Private MAC" else ("Private MAC" if priv else ""), norm_mac) if p]
+                device_meta = " · ".join(parts)
+            else:
+                prefix_name = msg[: mac_match.start()].strip()
+                if prefix_name and not is_generic_name(prefix_name):
+                    device_label = f"{prefix_name} ({maker})" if maker and maker.lower() not in prefix_name.lower() else prefix_name
+                elif maker and maker != "Private MAC":
+                    device_label = f"{maker} device ({norm_mac[-5:]})"
+                elif priv:
+                    device_label = f"Private MAC device ({norm_mac[-5:]})"
+                else:
+                    device_label = prefix_name or norm_mac
+                device_meta = f"{maker} · {norm_mac}" if maker else norm_mac
+
+            # Turn Deco client join/move/leave lines into clean readable actions
+            after_mac = _clean_bands(msg[mac_match.end() :]).strip()
+            if etype == "DECO_CLIENT_JOINED":
+                loc = after_mac[3:].strip() if after_mac.lower().startswith("on ") else after_mac
+                display_msg = f"joined {loc}"
+            elif etype == "DECO_CLIENT_LEFT":
+                loc = after_mac.strip("() ")
+                if loc.lower().startswith("was on "):
+                    loc = loc[7:]
+                display_msg = f"left {loc}"
+            elif etype == "DECO_CLIENT_MOVED":
+                display_msg = f"moved {after_mac.replace('->', '→')}"
+            elif etype == "LINK_LOCAL":
+                display_msg = f"no DHCP lease ({after_mac})"
+
+        enriched.append(
+            {
+                "id": r["id"] if "id" in r.keys() else None,
+                "ts": r["ts"],
+                "event_type": etype,
+                "message": msg,
+                "display_message": display_msg,
+                "device_id": device_id,
+                "device_label": device_label,
+                "device_meta": device_meta,
+                "severity": _severity_for_event(etype),
+            }
+        )
+    return enriched
 
 
 def get_status_context(db_path: Path | None = None, netmon_dir: Path | None = None) -> dict[str, Any]:
@@ -202,18 +310,11 @@ def get_status_context(db_path: Path | None = None, netmon_dir: Path | None = No
             "SELECT COUNT(*) AS cnt FROM devices WHERE status = 'unknown'"
         ).fetchone()["cnt"]
 
-        # Recent events (last 8)
-        recent_events = [
-            {
-                "ts": r["ts"],
-                "event_type": r["event_type"],
-                "message": r["message"],
-                "severity": _severity_for_event(r["event_type"]),
-            }
-            for r in conn.execute(
-                "SELECT ts, event_type, message FROM events ORDER BY ts DESC, id DESC LIMIT 8"
-            ).fetchall()
-        ]
+        # Recent events (last 8), enriched with resolved device names & vendors
+        recent_rows = conn.execute(
+            "SELECT id, ts, event_type, message FROM events ORDER BY ts DESC, id DESC LIMIT 8"
+        ).fetchall()
+        recent_events = _enrich_events(conn, recent_rows)
 
     # Build layers pipeline + sparklines
     gw_series = [r["gw_ms"] for r in samples_24h]
@@ -377,16 +478,7 @@ def get_history_context(
             params,
         ).fetchall()
 
-        events = [
-            {
-                "id": r["id"],
-                "ts": r["ts"],
-                "event_type": r["event_type"],
-                "message": r["message"],
-                "severity": _severity_for_event(r["event_type"]),
-            }
-            for r in event_rows
-        ]
+        events = _enrich_events(conn, event_rows)
 
         # Watched devices reachability summary (replaces report.sh)
         watched_rows = conn.execute(
@@ -487,13 +579,15 @@ def read_incident_snapshot(name: str, netmon_dir: Path | None = None) -> str | N
 
 # ==================== PHASE 2: DEVICE INVENTORY ====================
 
-OWNER_CHOICES = ["Thomas", "Lorie", "Ian", "Shared", "Guest", "Unknown"]
 TYPE_CHOICES = ["phone", "laptop", "tablet", "tv", "iot", "nas", "printer", "network", "other"]
-STATUS_CHOICES = ["trusted", "guest", "unknown", "blocked-in-Deco"]
+STATUS_CHOICES = ["known", "unknown"]
+
+
+def _is_known_status(status: str | None) -> bool:
+    return (status or "").lower() in ("known", "trusted", "guest")
 
 
 def get_devices_context(
-    owner: str = "all",
     node: str = "all",
     status: str = "all",
     q: str = "",
@@ -507,68 +601,65 @@ def get_devices_context(
                 """
                 SELECT d.*,
                        t.nickname AS target_nickname,
-                       t.owner AS target_owner,
                        (SELECT COUNT(*) FROM device_macs m WHERE m.device_id = d.id) AS mac_count
                 FROM devices d
                 LEFT JOIN devices t ON t.id = d.suggested_merge_device_id
                 ORDER BY
-                    CASE d.status WHEN 'unknown' THEN 0 WHEN 'guest' THEN 1 WHEN 'trusted' THEN 2 ELSE 3 END,
+                    CASE WHEN d.status = 'unknown' THEN 0 ELSE 1 END,
                     d.last_seen DESC,
                     d.nickname ASC
                 """
             ).fetchall()
         ]
 
+    for r in all_rows:
+        r["is_known"] = _is_known_status(r.get("status"))
+        r["status_label"] = "known" if r["is_known"] else "unknown"
+        r["band_label"] = BAND_LABELS.get(r.get("last_band") or "", r.get("last_band") or "—")
+
     total_count = len(all_rows)
-    unknown_count = sum(1 for r in all_rows if r["status"] == "unknown")
-    labeled_count = total_count - unknown_count
+    unknown_count = sum(1 for r in all_rows if not r["is_known"])
+    known_count = total_count - unknown_count
     nodes = sorted({r["last_node"] for r in all_rows if r["last_node"]})
 
     q_low = (q or "").strip().lower()
     filtered = []
     for r in all_rows:
-        if owner != "all" and r["owner"].lower() != owner.lower():
-            continue
         if node != "all" and r["last_node"] != node:
             continue
-        if status != "all" and r["status"] != status:
+        if status == "known" and not r["is_known"]:
+            continue
+        if status == "unknown" and r["is_known"]:
             continue
         if q_low:
             hay = " ".join(
                 str(r.get(k, "") or "")
-                for k in ("nickname", "owner", "device_type", "maker", "hostname", "bonjour_name", "os_guess", "last_ip", "primary_mac", "last_node")
+                for k in ("nickname", "device_type", "maker", "hostname", "bonjour_name", "os_guess", "confidence_note", "last_ip", "primary_mac", "last_node")
             ).lower()
             if q_low not in hay:
                 continue
         filtered.append(r)
 
-    # Owner-grouped ordering for Phone Calm Home Utility view (Unknown first)
-    group_order = ["Unknown", "Thomas", "Lorie", "Ian", "Shared", "Guest"]
+    # Phone Calm Home Utility view: simply Unknown first, then Known
     grouped: list[tuple[str, list[dict[str, Any]]]] = []
-    seen_owners = set()
-    for grp in group_order:
-        items = [r for r in filtered if r["owner"] == grp]
-        if items:
-            grouped.append((grp, items))
-            seen_owners.add(grp)
-    # Any custom owners outside the standard list
-    for r in filtered:
-        if r["owner"] not in seen_owners:
-            seen_owners.add(r["owner"])
-            grouped.append((r["owner"], [x for x in filtered if x["owner"] == r["owner"]]))
+    unk_list = [r for r in filtered if not r["is_known"]]
+    kn_list = [r for r in filtered if r["is_known"]]
+    if unk_list:
+        grouped.append(("Unknown", unk_list))
+    if kn_list:
+        grouped.append(("Known", kn_list))
 
     return {
         "devices": filtered,
         "grouped_devices": grouped,
         "total_count": total_count,
         "unknown_count": unknown_count,
-        "labeled_count": labeled_count,
+        "known_count": known_count,
+        "labeled_count": known_count,
         "nodes": nodes,
-        "filter_owner": owner,
         "filter_node": node,
         "filter_status": status,
         "filter_q": q,
-        "owner_choices": OWNER_CHOICES,
         "type_choices": TYPE_CHOICES,
         "status_choices": STATUS_CHOICES,
     }
@@ -579,7 +670,7 @@ def get_device_detail_context(device_id: int, db_path: Path | None = None) -> di
     with connect(db) as conn:
         row = conn.execute(
             """
-            SELECT d.*, t.nickname AS target_nickname, t.owner AS target_owner
+            SELECT d.*, t.nickname AS target_nickname
             FROM devices d
             LEFT JOIN devices t ON t.id = d.suggested_merge_device_id
             WHERE d.id = ?
@@ -589,6 +680,9 @@ def get_device_detail_context(device_id: int, db_path: Path | None = None) -> di
         if not row:
             return None
         device = dict(row)
+        device["is_known"] = _is_known_status(device.get("status"))
+        device["status_label"] = "known" if device["is_known"] else "unknown"
+        device["band_label"] = BAND_LABELS.get(device.get("last_band") or "", device.get("last_band") or "—")
 
         mac_rows = [
             dict(r)
@@ -600,7 +694,6 @@ def get_device_detail_context(device_id: int, db_path: Path | None = None) -> di
         mac_set = {m["mac"] for m in mac_rows}
         mac_set.add(device["primary_mac"])
 
-        # Connection history from deco_clients (deduplicated to node/band transitions)
         placeholders = ",".join("?" for _ in mac_set)
         raw_hist = conn.execute(
             f"""
@@ -618,12 +711,13 @@ def get_device_detail_context(device_id: int, db_path: Path | None = None) -> di
         for r in raw_hist:
             sig = (r["node"], r["band"], r["ip"])
             if sig != last_sig:
-                transitions.append(dict(r))
+                item = dict(r)
+                item["band"] = BAND_LABELS.get(item["band"] or "", item["band"] or "")
+                transitions.append(item)
                 last_sig = sig
             if len(transitions) >= 25:
                 break
 
-        # Matching events (joins, moves, leaves, watched drops)
         like_clauses = []
         params: list[Any] = []
         for m in mac_set:
@@ -640,24 +734,17 @@ def get_device_detail_context(device_id: int, db_path: Path | None = None) -> di
 
         event_rows = []
         if like_clauses:
-            event_rows = [
-                {
-                    "ts": r["ts"],
-                    "event_type": r["event_type"],
-                    "message": r["message"],
-                    "severity": _severity_for_event(r["event_type"]),
-                }
-                for r in conn.execute(
-                    f"""
-                    SELECT ts, event_type, message
-                    FROM events
-                    WHERE {' OR '.join(like_clauses)}
-                    ORDER BY ts DESC, id DESC
-                    LIMIT 30
-                    """,
-                    params,
-                ).fetchall()
-            ]
+            raw_ev = conn.execute(
+                f"""
+                SELECT id, ts, event_type, message
+                FROM events
+                WHERE {' OR '.join(like_clauses)}
+                ORDER BY ts DESC, id DESC
+                LIMIT 30
+                """,
+                params,
+            ).fetchall()
+            event_rows = _enrich_events(conn, raw_ev)
 
     try:
         probes = json.loads(device.get("probes_json") or "{}")
@@ -670,7 +757,6 @@ def get_device_detail_context(device_id: int, db_path: Path | None = None) -> di
         "probes": probes,
         "transitions": transitions,
         "events": event_rows,
-        "owner_choices": OWNER_CHOICES,
         "type_choices": TYPE_CHOICES,
         "status_choices": STATUS_CHOICES,
     }
@@ -679,7 +765,6 @@ def get_device_detail_context(device_id: int, db_path: Path | None = None) -> di
 def update_device(
     device_id: int,
     nickname: str,
-    owner: str,
     device_type: str,
     status: str,
     notes: str = "",
@@ -687,27 +772,21 @@ def update_device(
 ) -> bool:
     db = db_path or get_db_path()
     clean_nick = nickname.strip()
-    clean_owner = owner.strip() or "Unknown"
     clean_type = device_type.strip() or "other"
-    clean_status = status.strip() or "unknown"
-    if clean_owner == "Guest" and clean_status == "unknown":
-        clean_status = "guest"
-    elif clean_owner not in ("Unknown", "Guest") and clean_status == "unknown":
-        clean_status = "trusted"
+    clean_status = "known" if _is_known_status(status) else "unknown"
 
     with connect(db) as conn:
         cur = conn.execute(
             """
             UPDATE devices
             SET nickname = COALESCE(NULLIF(?, ''), nickname),
-                owner = ?,
                 device_type = ?,
                 status = ?,
                 notes = ?,
-                suggested_merge_device_id = CASE WHEN ? != 'unknown' THEN NULL ELSE suggested_merge_device_id END
+                suggested_merge_device_id = CASE WHEN ? = 'known' THEN NULL ELSE suggested_merge_device_id END
             WHERE id = ?
             """,
-            (clean_nick, clean_owner, clean_type, clean_status, notes.strip(), clean_status, device_id),
+            (clean_nick, clean_type, clean_status, notes.strip(), clean_status, device_id),
         )
         return cur.rowcount > 0
 

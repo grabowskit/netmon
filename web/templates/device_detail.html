@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ device.nickname }} · netmon{% endblock %}
-{% block mobile_meta %}{{ device.owner }}{% endblock %}
+{% block mobile_meta %}{{ device.status_label }}{% endblock %}
 {% block content %}
 <div class="stack">
 
@@ -8,7 +8,7 @@
     <div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <h1 style="margin:0; font-size:18px;">{{ device.nickname }}</h1>
-        <span class="badge badge-mono tone-{{ 'ok' if device.status == 'trusted' else ('warn' if device.status == 'guest' else 'error') }}">{{ device.status }}</span>
+        <span class="badge badge-mono tone-{{ 'ok' if device.is_known else 'warn' }}">{{ device.status_label }}</span>
         {% if device.is_private_mac %}
           <span class="badge badge-mono tone-info">Private Wi-Fi MAC</span>
         {% endif %}
@@ -20,15 +20,15 @@
 
   {% if saved %}
   <div class="card card-compact" style="border-color: var(--ok); color: var(--ok); font-size:13px; font-weight:600;">
-    Saved inventory changes.
+    Saved device changes.
   </div>
   {% endif %}
 
-  {% if device.suggested_merge_device_id and device.status == 'unknown' %}
+  {% if device.suggested_merge_device_id and not device.is_known %}
   <div class="card card-compact row-between" style="border-color: var(--warn); flex-wrap:wrap;">
     <div>
       <div style="font-weight:600; font-size:13px;">{{ device.target_nickname }} with a new private address?</div>
-      <div class="muted" style="font-size:12px;">Matched hostname/Bonjour name against existing trusted entry ({{ device.target_owner }}).</div>
+      <div class="muted" style="font-size:12px;">Matched hostname/Bonjour name against an existing known device.</div>
     </div>
     <form method="post" action="/devices/{{ device.id }}/confirm-merge" style="margin:0;">
       <input type="hidden" name="target_device_id" value="{{ device.suggested_merge_device_id }}" />
@@ -42,13 +42,13 @@
   <div class="pipeline-grid">
     <div class="card card-compact">
       <div class="section-label" style="margin-bottom:4px;">Node &amp; Band</div>
-      <div style="font-weight:600;">{{ device.last_node or '—' }} · {{ device.last_band or '—' }}</div>
+      <div style="font-weight:600;">{{ device.last_node or '—' }} · {{ device.band_label }}</div>
       <div class="muted mono" style="font-size:11px; margin-top:2px;">IP: {{ device.last_ip or '—' }}</div>
     </div>
     <div class="card card-compact">
-      <div class="section-label" style="margin-bottom:4px;">Maker &amp; OS</div>
+      <div class="section-label" style="margin-bottom:4px;">Vendor &amp; OS / Version</div>
       <div style="font-weight:600;">{{ device.maker or 'Unknown' }}</div>
-      <div class="muted" style="font-size:12px; margin-top:2px;">{{ device.os_guess or 'Unknown OS' }}</div>
+      <div class="muted" style="font-size:12px; margin-top:2px;">{{ device.os_guess or '—' }}</div>
     </div>
     <div class="card card-compact">
       <div class="section-label" style="margin-bottom:4px;">Online Since / Uptime</div>
@@ -64,21 +64,13 @@
     </div>
   </div>
 
-  <!-- Claim / Rename / Edit Form -->
+  <!-- Rename & Known/Unknown Status Form -->
   <form method="post" action="/devices/{{ device.id }}/update" class="card stack">
-    <div class="section-label" style="margin:0;">Claim, Rename, or Update Trust Status</div>
+    <div class="section-label" style="margin:0;">Rename or Update Status</div>
     <div class="form-grid">
       <div class="field">
-        <label for="nickname">Nickname</label>
+        <label for="nickname">Device Name</label>
         <input id="nickname" name="nickname" class="input" value="{{ device.nickname }}" required />
-      </div>
-      <div class="field">
-        <label for="owner">Owner</label>
-        <select id="owner" name="owner" class="select">
-          {% for o in owner_choices %}
-          <option value="{{ o }}" {{ 'selected' if device.owner == o else '' }}>{{ o }}</option>
-          {% endfor %}
-        </select>
       </div>
       <div class="field">
         <label for="device_type">Device Type</label>
@@ -89,10 +81,10 @@
         </select>
       </div>
       <div class="field">
-        <label for="status">Trust Status</label>
+        <label for="status">Status</label>
         <select id="status" name="status" class="select">
           {% for s in status_choices %}
-          <option value="{{ s }}" {{ 'selected' if device.status == s else '' }}>{{ s }}</option>
+          <option value="{{ s }}" {{ 'selected' if device.status_label == s else '' }}>{{ s }}</option>
           {% endfor %}
         </select>
       </div>
@@ -109,7 +101,7 @@
 
   <!-- Raw Probe Answers -->
   <div>
-    <div class="section-label">Raw Probe Evidence</div>
+    <div class="section-label">Raw Protocol Probe Evidence</div>
     <div class="card stack" style="gap:10px;">
       {% for probe_name, payload in probes.items() %}
       <div>
@@ -158,7 +150,12 @@
             <span class="mono" style="font-size:12px; font-weight:600;">{{ e.event_type }}</span>
             <span class="mono muted" style="font-size:11px;">{{ e.ts }}</span>
           </div>
-          <div class="event-msg">{{ e.message }}</div>
+          <div class="event-msg">
+            {% if e.device_label %}<strong style="color:var(--fg);">{{ e.device_label }}</strong> — {% endif %}{{ e.display_message }}
+          </div>
+          {% if e.device_meta %}
+          <div class="mono muted" style="font-size:11px; margin-top:2px;">{{ e.device_meta }}</div>
+          {% endif %}
         </div>
       </div>
       {% endfor %}

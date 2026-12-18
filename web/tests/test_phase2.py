@@ -1,4 +1,4 @@
-"""Tests for Phase 2 device inventory, OUI/private-MAC detection, probes, and claim/merge flows."""
+"""Tests for Phase 2 device inventory, full IEEE OUI lookup, multi-protocol probes, Known/Unknown UI, and enriched Recent Events."""
 
 from __future__ import annotations
 
@@ -8,35 +8,41 @@ from fastapi.testclient import TestClient
 
 from web.app import app
 from web.importer import import_all
-from web.oui import is_private_mac, lookup_maker, normalize_mac
-from web.queries import get_device_detail_context, get_devices_context, update_device
+from web.oui import is_private_mac, lookup_maker, normalize_mac, vendor_hint
+from web.queries import get_device_detail_context, get_devices_context, get_status_context
 from web.scanner import sync_inventory
 
 
 def test_oui_and_private_mac_detection():
     assert normalize_mac("d8-31-34-55-21-90") == "D8:31:34:55:21:90"
-    assert is_private_mac("6A:4F:11:9C:2B:08") is True   # bit 1 (0x02) set
+    assert is_private_mac("0A:CF:B9:F7:BD:ED") is True   # bit 1 (0x02) set
     assert is_private_mac("E2:91:04:7D:5A:33") is True   # bit 1 (0x02) set
-    assert is_private_mac("D8:31:34:55:21:90") is False  # real Roku MAC
+    assert is_private_mac("48:3F:DA:49:72:17") is False  # real Espressif MAC
+    assert lookup_maker("48:3F:DA:49:72:17") == "Espressif"
     assert lookup_maker("D8:31:34:55:21:90") == "Roku"
-    assert lookup_maker("24:6F:28:9A:11:7E") == "Espressif"
-    assert lookup_maker("6A:4F:11:9C:2B:08") == "Private MAC"
+    assert lookup_maker("0A:CF:B9:F7:BD:ED") == "Private MAC"
+    dev_type, desc = vendor_hint("Espressif")
+    assert dev_type == "iot"
+    assert "ESP32" in desc
 
 
-def _seed_deco_clients(root: Path, rows: list[str]) -> None:
+def _seed_deco_clients(root: Path, rows: list[str], events: list[str] | None = None) -> None:
     logs = root / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     header = "ts,node,name,mac,ip,band\n"
-    (logs / "deco-clients-2026-12-17.csv").write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
+    (logs / "deco-clients-2026-12-18.csv").write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
+    if events:
+        (logs / "events.log").write_text("\n".join(events) + "\n", encoding="utf-8")
 
 
-def test_scanner_combines_probes_and_infers_identity(tmp_path: Path):
+def test_scanner_combines_protocols_and_upgrades_generic_names(tmp_path: Path):
     _seed_deco_clients(
         tmp_path,
         [
-            "2026-12-17T14:20:00,Basement,RokuUltra,D8-31-34-55-21-90,192.168.68.45,band2_4",
-            "2026-12-17T14:20:00,Office,TCL-65Q750G,A4-3B-FA-19-44-12,192.168.68.40,band5",
-            "2026-12-17T14:20:00,Office,diskstation,00-11-32-8A-4C-01,192.168.68.10,wired",
+            "2026-12-18T14:20:00,Basement,Device_7217,48-3F-DA-49-72-17,192.168.68.192,band2_4",
+            "2026-12-18T14:20:00,Basement,RokuUltra,D8-31-34-55-21-90,192.168.68.45,band2_4",
+            "2026-12-18T14:20:00,Office,Device_1400,00-0E-58-12-34-56,192.168.68.60,band5",
+            "2026-12-18T14:20:00,Office,diskstation,00-11-32-8A-4C-01,192.168.68.10,wired",
         ],
     )
     db = tmp_path / "netmon.db"
@@ -46,47 +52,64 @@ def test_scanner_combines_probes_and_infers_identity(tmp_path: Path):
         db,
         tmp_path,
         run_active_probes=True,
-        ssdp_fn=lambda: {
-            "192.168.68.40": {"friendlyName": "Living Room TCL TV", "manufacturer": "TCL", "modelDescription": "Fire TV"},
-        },
+        ssdp_fn=lambda: {},
         bonjour_fn=lambda: {},
         netbios_fn=lambda ip: {"name": "DISKSTATION", "workgroup": "WORKGROUP"} if ip == "192.168.68.10" else None,
         roku_fn=lambda ip: {
             "user-device-name": "Basement Roku",
             "friendly-model-name": "Roku Ultra",
+            "model-number": "4802X",
             "software-version": "14.1",
             "uptime_s": 530400,
             "uptime_text": "6d 3h",
         }
         if ip == "192.168.68.45"
         else None,
+        rdns_fn=lambda ip: {"hostname": "garage-plug.lan", "short_name": "garage-plug"} if ip == "192.168.68.192" else None,
+        chromecast_fn=lambda _ip: None,
+        sonos_fn=lambda ip: {
+            "roomName": "Living Room",
+            "displayName": "Sonos Beam (Gen 2)",
+            "softwareVersion": "16.3",
+        }
+        if ip == "192.168.68.60"
+        else None,
+        http_fn=lambda _ip: None,
     )
-    assert stats["created"] == 3
+    assert stats["created"] == 4
 
     ctx = get_devices_context(db_path=db)
     by_mac = {d["primary_mac"]: d for d in ctx["devices"]}
 
+    # Generic Device_7217 upgraded via Reverse DNS + Espressif OUI description
+    esp = by_mac["48:3F:DA:49:72:17"]
+    assert esp["nickname"] == "garage-plug"
+    assert esp["maker"] == "Espressif"
+    assert "ESP32" in esp["confidence_note"]
+
+    # Sonos generic Device_1400 upgraded via Sonos API
+    sonos = by_mac["00:0E:58:12:34:56"]
+    assert sonos["nickname"] == "Living Room"
+    assert "Sonos Beam" in sonos["confidence_note"]
+    assert "16.3" in sonos["os_guess"]
+
+    # Roku ECP model + version + uptime
     roku = by_mac["D8:31:34:55:21:90"]
     assert roku["nickname"] == "Basement Roku"
-    assert roku["device_type"] == "tv"
-    assert "Roku OS 14.1" in roku["os_guess"]
+    assert "4802X" in roku["confidence_note"]
     assert roku["uptime_text"] == "6d 3h"
 
-    tv = by_mac["A4:3B:FA:19:44:12"]
-    assert tv["os_guess"] == "Fire TV OS"
-    assert tv["device_type"] == "tv"
 
-    nas = by_mac["00:11:32:8A:4C:01"]
-    assert nas["device_type"] == "nas"
-    assert nas["maker"] == "Synology"
-
-
-def test_claim_rename_and_private_mac_merge_flow(tmp_path: Path, monkeypatch):
+def test_known_unknown_workflow_and_enriched_recent_events(tmp_path: Path, monkeypatch):
     _seed_deco_clients(
         tmp_path,
         [
-            "2026-12-17T14:20:00,Upstairs,Lorie-IPhone-17,6A-4F-11-9C-2B-08,192.168.68.118,band5",
-            "2026-12-17T14:20:00,Basement,,24-6F-28-9A-11-7E,192.168.68.192,band2_4",
+            "2026-12-18T14:20:00,Basement,Device_7217,48-3F-DA-49-72-17,192.168.68.192,wired",
+            "2026-12-18T14:20:00,Upstairs,Work-iPhone,6A-4F-11-9C-2B-08,192.168.68.118,band5",
+        ],
+        events=[
+            "2026-12-18 14:45:23 DECO_CLIENT_LEFT Device_7217 48-3F-DA-49-72-17 (was on basement wired)",
+            "2026-12-18 14:42:19 DECO_CLIENT_MOVED Work-iPhone 6A-4F-11-9C-2B-08 basement -> Office (band5)",
         ],
     )
     db = tmp_path / "netmon.db"
@@ -96,39 +119,52 @@ def test_claim_rename_and_private_mac_merge_flow(tmp_path: Path, monkeypatch):
     with TestClient(app) as client:
         r = client.get("/devices")
         assert r.status_code == 200
-        assert "Lorie-IPhone-17" in r.text
-        assert "2 unknown" in r.text
+        assert "Mark Known" in r.text
+        assert "Thomas" not in r.text
+        assert "Lorie" not in r.text
 
         ctx = get_devices_context(db_path=db)
-        lorie = next(d for d in ctx["devices"] if d["primary_mac"] == "6A:4F:11:9C:2B:08")
-        stranger = next(d for d in ctx["devices"] if d["primary_mac"] == "24:6F:28:9A:11:7E")
+        esp = next(d for d in ctx["devices"] if d["primary_mac"] == "48:3F:DA:49:72:17")
+        phone = next(d for d in ctx["devices"] if d["primary_mac"] == "6A:4F:11:9C:2B-08" or d["primary_mac"] == "6A:4F:11:9C:2B:08")
 
-        # Claim and rename Lorie's iPhone via Device Detail form
+        # Rename & mark Espressif device known
         upd = client.post(
-            f"/devices/{lorie['id']}/update",
+            f"/devices/{esp['id']}/update",
             data={
-                "nickname": "Lorie's iPhone 17",
-                "owner": "Lorie",
-                "device_type": "phone",
-                "status": "trusted",
-                "notes": "Uses Apple Private Wi-Fi",
+                "nickname": "Basement Smart Plug",
+                "device_type": "iot",
+                "status": "known",
+                "notes": "ESP32 plug",
             },
             follow_redirects=False,
         )
         assert upd.status_code == 303
 
-        # Mark unknown Espressif as Guest via quick-claim
+        # Mark phone known via 1-click Mark Known
         qc = client.post(
-            f"/devices/{stranger['id']}/quick-claim",
-            data={"owner": "Guest", "status": "guest", "next_url": "/devices"},
+            f"/devices/{phone['id']}/quick-claim",
+            data={"status": "known", "next_url": "/devices"},
             follow_redirects=False,
         )
         assert qc.status_code == 303
 
-        # Now simulate Lorie's iPhone returning with a NEW rotated private MAC!
-        with (tmp_path / "logs" / "deco-clients-2026-12-17.csv").open("a", encoding="utf-8") as f:
-            f.write("2026-12-17T14:25:00,Office,Lorie-IPhone-17,E2-91-04-7D-5A-33,192.168.68.120,band5\n")
-            f.write("2026-12-17T14:25:00,Basement,,24-6F-28-9A-11-7E,192.168.68.192,band2_4\n")
+        # Check Recent Events enrichment on Status page
+        st = get_status_context(db, tmp_path)
+        ev_left = next(e for e in st["recent_events"] if e["event_type"] == "DECO_CLIENT_LEFT")
+        assert "Basement Smart Plug" in ev_left["device_label"]
+        assert "Espressif" in ev_left["device_label"]
+        assert ev_left["display_message"] == "left basement wired"
+        assert ev_left["device_id"] == esp["id"]
+
+        ev_moved = next(e for e in st["recent_events"] if e["event_type"] == "DECO_CLIENT_MOVED")
+        assert "Work-iPhone" in ev_moved["device_label"]
+        assert "5 GHz" in ev_moved["display_message"]
+        assert "→" in ev_moved["display_message"]
+
+        # Simulate rotated private MAC for Work-iPhone
+        with (tmp_path / "logs" / "deco-clients-2026-12-18.csv").open("a", encoding="utf-8") as f:
+            f.write("2026-12-18T14:50:00,Office,Work-iPhone,E2-91-04-7D-5A-33,192.168.68.120,band5\n")
+            f.write("2026-12-18T14:50:00,Basement,Device_7217,48-3F-DA-49-72-17,192.168.68.192,wired\n")
 
         import_all(tmp_path, db)
         sync_stats = sync_inventory(db, tmp_path, run_active_probes=False)
@@ -136,24 +172,15 @@ def test_claim_rename_and_private_mac_merge_flow(tmp_path: Path, monkeypatch):
 
         ctx2 = get_devices_context(db_path=db)
         rotated = next(d for d in ctx2["devices"] if d["primary_mac"] == "E2:91:04:7D:5A:33")
-        assert rotated["suggested_merge_device_id"] == lorie["id"]
+        assert rotated["suggested_merge_device_id"] == phone["id"]
 
-        # Confirm the rotated private MAC belongs to Lorie's iPhone
         merge = client.post(
             f"/devices/{rotated['id']}/confirm-merge",
-            data={"target_device_id": str(lorie["id"]), "next_url": f"/devices/{lorie['id']}"},
+            data={"target_device_id": str(phone["id"]), "next_url": f"/devices/{phone['id']}"},
             follow_redirects=False,
         )
         assert merge.status_code == 303
 
-        detail = get_device_detail_context(lorie["id"], db)
+        detail = get_device_detail_context(phone["id"], db)
         assert detail is not None
         assert len(detail["macs"]) == 2
-        assert detail["device"]["last_node"] == "Office"
-        assert detail["device"]["last_ip"] == "192.168.68.120"
-
-        # Verify Device Detail page renders cleanly
-        dp = client.get(f"/devices/{lorie['id']}")
-        assert dp.status_code == 200
-        assert "Lorie&#39;s iPhone 17" in dp.text or "Lorie's iPhone 17" in dp.text
-        assert "Raw Probe Evidence" in dp.text

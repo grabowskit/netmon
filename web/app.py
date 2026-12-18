@@ -83,14 +83,13 @@ def status_partial(request: Request):
 @app.get("/devices", response_class=HTMLResponse)
 def devices_page(
     request: Request,
-    owner: str = Query("all"),
     node: str = Query("all"),
     status: str = Query("all"),
     q: str = Query(""),
     scanned: int = Query(0),
 ):
     _sync_passive()
-    ctx = get_devices_context(owner=owner, node=node, status=status, q=q, db_path=get_db_path())
+    ctx = get_devices_context(node=node, status=status, q=q, db_path=get_db_path())
     ctx.update({"request": request, "active_page": "devices", "scanned": bool(scanned)})
     return TEMPLATES.TemplateResponse(request, "devices.html", ctx)
 
@@ -126,12 +125,11 @@ def device_detail_page(request: Request, device_id: int, saved: int = Query(0)):
 def device_update(
     device_id: int,
     nickname: str = Form(""),
-    owner: str = Form("Unknown"),
     device_type: str = Form("other"),
     status: str = Form("unknown"),
     notes: str = Form(""),
 ):
-    ok = update_device(device_id, nickname, owner, device_type, status, notes, get_db_path())
+    ok = update_device(device_id, nickname, device_type, status, notes, get_db_path())
     if not ok:
         raise HTTPException(status_code=404, detail="Device not found")
     return RedirectResponse(url=f"/devices/{device_id}?saved=1", status_code=303)
@@ -140,11 +138,20 @@ def device_update(
 @app.post("/devices/{device_id}/quick-claim")
 def device_quick_claim(
     device_id: int,
-    owner: str = Form("Thomas"),
-    status: str = Form("trusted"),
+    status: str = Form("known"),
     next_url: str = Form("/devices"),
 ):
-    ok = update_device(device_id, "", owner, "other", status, "", get_db_path())
+    detail = get_device_detail_context(device_id, get_db_path())
+    if not detail:
+        raise HTTPException(status_code=404, detail="Device not found")
+    ok = update_device(
+        device_id,
+        detail["device"]["nickname"],
+        detail["device"]["device_type"],
+        status,
+        detail["device"].get("notes") or "",
+        get_db_path(),
+    )
     if not ok:
         raise HTTPException(status_code=404, detail="Device not found")
     safe_next = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/devices"
