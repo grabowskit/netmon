@@ -128,3 +128,19 @@ def test_routes_and_incident_viewer(tmp_path: Path, monkeypatch):
         fav_ico = client.get("/favicon.ico")
         assert fav_ico.status_code == 200
         assert "<svg" in fav_ico.text
+
+
+def test_connect_closes_connection_without_fd_leak(tmp_path: Path):
+    import sqlite3
+    import pytest
+    from web.db import connect, init_db
+
+    db = tmp_path / "fd_test.db"
+    init_db(db)
+    for _ in range(60):
+        with connect(db) as conn:
+            conn.execute("SELECT 1").fetchone()
+    # Exiting the context manager must have closed the underlying connection
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+

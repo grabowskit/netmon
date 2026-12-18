@@ -791,6 +791,23 @@ def update_device(
         return cur.rowcount > 0
 
 
+def set_device_status(device_id: int, status: str, db_path: Path | None = None) -> bool:
+    """Fast single-query toggle between known and unknown without scanning logs."""
+    db = db_path or get_db_path()
+    clean_status = "known" if _is_known_status(status) else "unknown"
+    with connect(db) as conn:
+        cur = conn.execute(
+            """
+            UPDATE devices
+            SET status = ?,
+                suggested_merge_device_id = CASE WHEN ? = 'known' THEN NULL ELSE suggested_merge_device_id END
+            WHERE id = ?
+            """,
+            (clean_status, clean_status, device_id),
+        )
+        return cur.rowcount > 0
+
+
 def merge_private_mac_device(new_device_id: int, target_device_id: int, db_path: Path | None = None) -> bool:
     """Confirm a rotated private MAC belongs to an existing inventory device and merge it."""
     if new_device_id == target_device_id:

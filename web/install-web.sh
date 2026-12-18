@@ -49,6 +49,10 @@ cat > "$PLIST" <<EOF
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key><integer>4096</integer>
+  </dict>
   <key>StandardOutPath</key><string>$ROOT_DIR/logs/web-launchd.log</string>
   <key>StandardErrorPath</key><string>$ROOT_DIR/logs/web-launchd.log</string>
 </dict>
@@ -56,6 +60,11 @@ cat > "$PLIST" <<EOF
 EOF
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+for _ in 1 2 3 4 5; do
+  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+  sleep 1
+done
+launchctl enable "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
 echo "netmon web installed and running on http://$(hostname -s).local:$PORT (and http://127.0.0.1:$PORT)"

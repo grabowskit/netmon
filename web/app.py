@@ -166,17 +166,9 @@ def device_quick_claim(
     status: str = Form("known"),
     next_url: str = Form("/devices"),
 ):
-    detail = get_device_detail_context(device_id, get_db_path())
-    if not detail:
-        raise HTTPException(status_code=404, detail="Device not found")
-    ok = update_device(
-        device_id,
-        detail["device"]["nickname"],
-        detail["device"]["device_type"],
-        status,
-        detail["device"].get("notes") or "",
-        get_db_path(),
-    )
+    from .queries import set_device_status
+
+    ok = set_device_status(device_id, status, get_db_path())
     if not ok:
         raise HTTPException(status_code=404, detail="Device not found")
     safe_next = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/devices"
