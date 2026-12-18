@@ -55,7 +55,7 @@ a:hover { text-decoration: underline; }
 
 /* App Shell: Phone default (Calm Home Utility) */
 .desktop-sidebar { display: none; }
-.desktop-only { display: none; }
+.desktop-only { display: none !important; }
 .mobile-only { display: block; }
 
 .mobile-topbar {
@@ -86,7 +86,8 @@ a:hover { text-decoration: underline; }
 /* Desktop >= 768px: Signal NOC Console */
 @media (min-width: 768px) {
   .mobile-topbar, .mobile-bottom-nav, .mobile-only { display: none !important; }
-  .desktop-only { display: block; }
+  .desktop-only { display: block !important; }
+  .desktop-only.stack { display: flex !important; }
   .app-shell { display: grid; grid-template-columns: 196px 1fr; min-height: 100vh; }
   .desktop-sidebar {
     display: flex; flex-direction: column; gap: 16px;
