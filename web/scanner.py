@@ -41,6 +41,16 @@ GENERIC_NAME_RE = re.compile(r"^(?:device[_-]?\w+|unknown.*|client[_-]?\w+|andro
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Prevent LAN probes from following HTTP 30x redirects off the local subnet."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_LAN_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+
+
 def _is_private_ip(ip: str) -> bool:
     try:
         addr = ipaddress.ip_address(ip)
@@ -50,7 +60,7 @@ def _is_private_ip(ip: str) -> bool:
 
 
 def is_generic_name(name: str | None) -> bool:
-    """Return True if the Deco/router name is a generic placeholder like Device_7217 or empty."""
+    """Return True if the Deco/router name is a generic placeholder like Device_0001 or empty."""
     if not name or not name.strip():
         return True
     s = name.strip()
@@ -104,7 +114,7 @@ def _fetch_ssdp_xml(location: str, timeout_s: float = 0.8) -> dict[str, str]:
         if parsed.scheme not in ("http", "https") or not parsed.hostname or not _is_private_ip(parsed.hostname):
             return {}
         req = urllib.request.Request(location, headers={"User-Agent": "netmon-scanner/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _LAN_OPENER.open(req, timeout=timeout_s) as resp:
             body = resp.read(65536)
         root = ET.fromstring(body)
         info: dict[str, str] = {}
@@ -205,7 +215,7 @@ def probe_roku_ecp(ip: str, timeout_s: float = 0.5) -> dict[str, Any] | None:
         return None
     try:
         req = urllib.request.Request(f"http://{ip}:8060/query/device-info", headers={"User-Agent": "netmon-scanner/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _LAN_OPENER.open(req, timeout=timeout_s) as resp:
             if resp.status != 200:
                 return None
             body = resp.read(32768)
@@ -234,7 +244,7 @@ def probe_chromecast(ip: str, timeout_s: float = 0.45) -> dict[str, Any] | None:
         return None
     try:
         req = urllib.request.Request(f"http://{ip}:8008/setup/eureka_info", headers={"User-Agent": "netmon-scanner/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _LAN_OPENER.open(req, timeout=timeout_s) as resp:
             if resp.status != 200:
                 return None
             data = json.loads(resp.read(32768).decode("utf-8", errors="replace"))
@@ -256,7 +266,7 @@ def probe_sonos(ip: str, timeout_s: float = 0.45) -> dict[str, Any] | None:
         return None
     try:
         req = urllib.request.Request(f"http://{ip}:1400/xml/device_description.xml", headers={"User-Agent": "netmon-scanner/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _LAN_OPENER.open(req, timeout=timeout_s) as resp:
             if resp.status != 200:
                 return None
             root = ET.fromstring(resp.read(65536))
@@ -276,7 +286,7 @@ def probe_http_banner(ip: str, timeout_s: float = 0.4) -> dict[str, str] | None:
         return None
     try:
         req = urllib.request.Request(f"http://{ip}/", headers={"User-Agent": "netmon-scanner/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _LAN_OPENER.open(req, timeout=timeout_s) as resp:
             server = (resp.headers.get("Server") or "").strip()
             body = resp.read(16384).decode("utf-8", errors="replace")
         m = TITLE_RE.search(body)
@@ -615,7 +625,7 @@ def sync_inventory(
                 existing_probes.update(probes)
 
                 new_nickname = existing["nickname"]
-                # Upgrade generic placeholder names (e.g. Device_7217) when protocols discover a real name
+                # Upgrade generic placeholder names (e.g. Device_0001) when protocols discover a real name
                 if existing["status"] == "unknown" and best_name and is_generic_name(new_nickname):
                     new_nickname = best_name
                 elif existing["status"] == "unknown" and is_generic_name(new_nickname) and maker and maker != "Private MAC":

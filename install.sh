@@ -18,6 +18,7 @@ if [ ! -f "$DIR/netmon.conf" ] && [ -f "$DIR/netmon.conf.example" ]; then
   cp "$DIR/netmon.conf.example" "$DIR/netmon.conf"
   echo "Created netmon.conf from netmon.conf.example. Edit it for your network, then rerun."
 fi
+[ -f "$DIR/netmon.conf" ] && chmod 600 "$DIR/netmon.conf"
 
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

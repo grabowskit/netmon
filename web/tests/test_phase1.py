@@ -20,22 +20,22 @@ def _seed_sample_logs(root: Path, stuck_radio: bool = False) -> None:
     (logs / "netmon-2026-12-17-v2.csv").write_text(
         "ts,state,iface,gateway,gw_ms,wan_hop_ms,ms_1.1.1.1,ms_8.8.8.8,ms_9.9.9.9,"
         "dns_router,dns_direct,http_code,http_s,http2_code,http2_s,tcp_443,lan_hosts_down\n"
-        "2026-12-17T14:20:00,OK,en0,192.168.68.1,1.2,8.4,11.0,12.5,14.1,1,1,200,0.044,204,0.051,1,\n"
-        "2026-12-17T14:20:10,OK,en0,192.168.68.1,1.3,8.6,10.8,12.1,13.9,1,1,200,0.042,204,0.049,1,\n",
+        "2026-12-17T14:20:00,OK,en0,192.168.1.1,1.2,8.4,11.0,12.5,14.1,1,1,200,0.044,204,0.051,1,\n"
+        "2026-12-17T14:20:10,OK,en0,192.168.1.1,1.3,8.6,10.8,12.1,13.9,1,1,200,0.042,204,0.049,1,\n",
         encoding="utf-8",
     )
 
     (logs / "devices-2026-12-17.csv").write_text(
         "ts,device,host,ms\n"
-        "2026-12-17T14:20:00,living-room-tv,192.168.68.40,4.2\n"
-        "2026-12-17T14:20:10,living-room-tv,192.168.68.40,\n",
+        "2026-12-17T14:20:00,living-room-tv,192.168.1.40,4.2\n"
+        "2026-12-17T14:20:10,living-room-tv,192.168.1.40,\n",
         encoding="utf-8",
     )
 
     (logs / "deco-clients-2026-12-17.csv").write_text(
         "ts,node,name,mac,ip,band\n"
-        "2026-12-17T14:20:00,Office,TomG-IPhone17,6A-4F-11-9C-2B-08,192.168.68.104,band5\n"
-        "2026-12-17T14:20:00,Basement,RokuUltra,D8-31-34-55-21-90,192.168.68.45,band2_4\n",
+        "2026-12-17T14:20:00,Office,Sample-Phone,6A-4F-11-9C-2B-08,192.168.1.104,band5\n"
+        "2026-12-17T14:20:00,Basement,RokuUltra,D8-31-34-55-21-90,192.168.1.45,band2_4\n",
         encoding="utf-8",
     )
 
@@ -51,13 +51,13 @@ def _seed_sample_logs(root: Path, stuck_radio: bool = False) -> None:
 
     (logs / "events.log").write_text(
         "2026-12-17 14:10:00 START netmon pid 123 interval 10s\n"
-        "2026-12-17 14:15:00 DECO_CLIENT_JOINED TomG-IPhone17 6A-4F-11-9C-2B-08 on Office band5\n"
-        "2026-12-17 14:20:00 DEVICE_DOWN living-room-tv 192.168.68.40\n",
+        "2026-12-17 14:15:00 DECO_CLIENT_JOINED Sample-Phone 6A-4F-11-9C-2B-08 on Office band5\n"
+        "2026-12-17 14:20:00 DEVICE_DOWN living-room-tv 192.168.1.40\n",
         encoding="utf-8",
     )
 
     (inc / "20261217-142000-start-TCP_FAIL.txt").write_text(
-        "### start-TCP_FAIL at Thu Dec 17 14:20:00\ngateway=192.168.68.1\n",
+        "### start-TCP_FAIL at Thu Dec 17 14:20:00\ngateway=192.168.1.1\n",
         encoding="utf-8",
     )
 
@@ -75,7 +75,7 @@ def test_incremental_import_is_idempotent(tmp_path: Path):
 
     # Appending a new row imports only the delta
     with (tmp_path / "logs" / "netmon-2026-12-17-v2.csv").open("a", encoding="utf-8") as f:
-        f.write("2026-12-17T14:20:20,OK,en0,192.168.68.1,1.1,8.2,10.5,12.0,13.5,1,1,200,0.041,204,0.048,1,\n")
+        f.write("2026-12-17T14:20:20,OK,en0,192.168.1.1,1.1,8.2,10.5,12.0,13.5,1,1,200,0.041,204,0.048,1,\n")
     third = import_all(tmp_path, db)
     assert third["probes"] == 1
 

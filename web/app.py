@@ -64,6 +64,34 @@ app = FastAPI(title="netmon web", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
 
 
+@app.middleware("http")
+async def security_middleware(request: Request, call_next):
+    # Block cross-site state-changing requests (drive-by CSRF from external websites)
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sec_fetch and sec_fetch not in ("same-origin", "same-site", "none"):
+            from fastapi.responses import PlainTextResponse
+            return PlainTextResponse("Cross-site request blocked", status_code=403)
+        origin = (request.headers.get("origin") or "").strip()
+        host = (request.headers.get("host") or "").strip().lower()
+        if origin and origin != "null" and host:
+            from urllib.parse import urlparse
+            origin_host = (urlparse(origin).netloc or "").lower()
+            if origin_host and origin_host != host:
+                from fastapi.responses import PlainTextResponse
+                return PlainTextResponse("Origin mismatch", status_code=403)
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
+    )
+    return response
+
+
 @app.get("/", response_class=HTMLResponse)
 def status_page(request: Request):
     _sync_passive()
