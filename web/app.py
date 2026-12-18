@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -207,6 +207,11 @@ def run_speedtest_now(next_url: str = Form("/")):
     safe_next = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/"
     sep = "&" if "?" in safe_next else "?"
     return RedirectResponse(url=f"{safe_next}{sep}speedtest=started", status_code=303)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(WEB_DIR / "static" / "favicon.svg", media_type="image/svg+xml")
 
 
 @app.get("/healthz")

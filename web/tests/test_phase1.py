@@ -120,3 +120,11 @@ def test_routes_and_incident_viewer(tmp_path: Path, monkeypatch):
 
         bad = client.get("/incidents/..%2Fnetmon.conf")
         assert bad.status_code == 404
+
+        assert '/static/favicon.svg' in r.text
+        fav_svg = client.get("/static/favicon.svg")
+        assert fav_svg.status_code == 200
+        assert "<svg" in fav_svg.text
+        fav_ico = client.get("/favicon.ico")
+        assert fav_ico.status_code == 200
+        assert "<svg" in fav_ico.text
