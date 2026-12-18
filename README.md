@@ -2,7 +2,9 @@
 
 A small home network monitor for macOS. Every 10 seconds it probes each layer of your connection separately, so when the internet "goes down" you can tell *which* layer broke: the router, the ISP link, DNS, or new TCP/HTTPS connections.
 
-It was built to chase a mesh router that kept forwarding pings and answering DNS while silently refusing new connections. The router's app said everything looked fine; netmon showed otherwise.
+It was built to chase a mesh router that kept forwarding pings and answering DNS while silently refusing new connections. I was tired of having to troubleshoot the home network for my family and friends, so I built this tool to run and collect data that I could feed to any AI tool and figure out any issues and fixes. It has saved me several times to get to the root cause of "My Internet isn't working".
+
+As I continue to troubleshoot different networks, I'll continue to add on to its capabilities and devices it can interrogate.
 
 ## What it checks
 
