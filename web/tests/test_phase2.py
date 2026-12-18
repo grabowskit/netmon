@@ -184,3 +184,32 @@ def test_known_unknown_workflow_and_enriched_recent_events(tmp_path: Path, monke
         detail = get_device_detail_context(phone["id"], db)
         assert detail is not None
         assert len(detail["macs"]) == 2
+
+
+def test_refresh_oui_csv_and_status(tmp_path: Path, monkeypatch):
+    import io
+    import urllib.request
+    from web.oui import get_oui_status, refresh_oui_csv
+
+    csv_bytes = (
+        "Registry,Assignment,Organization Name,Organization Address\n"
+        "MA-L,9453FF,NewVendor Corp.,123 Main St\n"
+        "MA-L,483FDA,Espressif Inc.,Shanghai\n"
+    ).encode("utf-8")
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=25.0: _FakeResp(csv_bytes))
+
+    dest = tmp_path / "oui.csv"
+    res = refresh_oui_csv(dest=dest, min_entries=2)
+    assert res["entries"] == 2
+    assert lookup_maker("94:53:FF:45:BC:71", oui_file=dest) == "NewVendor"
+    st = get_oui_status(oui_file=dest)
+    assert st["source"] == "IEEE oui.csv"
+    assert st["entries"] == 2
+

@@ -192,3 +192,61 @@ def vendor_hint(maker: str) -> tuple[str, str]:
         if key in low:
             return (dev_type, desc)
     return ("other", f"{maker} network device")
+
+
+IEEE_OUI_URL = "https://standards-oui.ieee.org/oui/oui.csv"
+
+
+def refresh_oui_csv(
+    dest: Path | None = None,
+    url: str = IEEE_OUI_URL,
+    timeout_s: float = 25.0,
+    min_entries: int = 1000,
+) -> dict[str, object]:
+    """Download the latest official IEEE OUI CSV atomically and clear the OUI cache."""
+    import urllib.request
+
+    target = dest or DEFAULT_OUI_CSV
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".csv.tmp")
+
+    req = urllib.request.Request(url, headers={"User-Agent": "netmon/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        data = resp.read()
+
+    tmp.write_bytes(data)
+    parsed = _load_oui_csv(str(tmp.resolve()))
+    _load_oui_csv.cache_clear()
+    if len(parsed) < min_entries:
+        tmp.unlink(missing_ok=True)
+        raise ValueError(f"Downloaded OUI CSV had too few entries ({len(parsed)})")
+
+    tmp.replace(target)
+    _load_oui_csv.cache_clear()
+    return {"path": str(target), "entries": len(parsed)}
+
+
+def get_oui_status(oui_file: Path | None = None) -> dict[str, object]:
+    """Return which OUI database is currently active and its entry count."""
+    from datetime import datetime
+
+    file_path = oui_file or DEFAULT_OUI_CSV
+    if file_path.is_file():
+        count = len(_load_oui_csv(str(file_path.resolve())))
+        mtime = datetime.fromtimestamp(file_path.stat().st_mtime).strftime("%Y-%m-%d")
+        return {"source": "IEEE oui.csv", "entries": count, "updated": mtime}
+    if BUNDLED_OUI_GZ.is_file():
+        count = len(_load_bundled_oui(str(BUNDLED_OUI_GZ.resolve())))
+        return {"source": "bundled OUI DB", "entries": count, "updated": "2022 snapshot"}
+    return {"source": "built-in fallback", "entries": len(BUILTIN_OUIS), "updated": ""}
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+
+    if "--update" in sys.argv:
+        print(json.dumps(refresh_oui_csv(), indent=2))
+    else:
+        print(json.dumps(get_oui_status(), indent=2))
+

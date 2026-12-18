@@ -87,10 +87,23 @@ def devices_page(
     status: str = Query("all"),
     q: str = Query(""),
     scanned: int = Query(0),
+    oui_updated: int = Query(0),
+    oui_error: int = Query(0),
 ):
+    from .oui import get_oui_status
+
     _sync_passive()
     ctx = get_devices_context(node=node, status=status, q=q, db_path=get_db_path())
-    ctx.update({"request": request, "active_page": "devices", "scanned": bool(scanned)})
+    ctx.update(
+        {
+            "request": request,
+            "active_page": "devices",
+            "scanned": bool(scanned),
+            "oui_updated": bool(oui_updated),
+            "oui_error": bool(oui_error),
+            "oui_status": get_oui_status(),
+        }
+    )
     return TEMPLATES.TemplateResponse(request, "devices.html", ctx)
 
 
@@ -101,6 +114,18 @@ def devices_scan():
     import_all(root, db)
     sync_inventory(db, root, run_active_probes=True)
     return RedirectResponse(url="/devices?scanned=1", status_code=303)
+
+
+@app.post("/devices/refresh-oui")
+def devices_refresh_oui():
+    from .oui import refresh_oui_csv
+
+    try:
+        refresh_oui_csv()
+        _sync_passive()
+        return RedirectResponse(url="/devices?oui_updated=1", status_code=303)
+    except Exception:
+        return RedirectResponse(url="/devices?oui_error=1", status_code=303)
 
 
 @app.get("/devices/{device_id}", response_class=HTMLResponse)

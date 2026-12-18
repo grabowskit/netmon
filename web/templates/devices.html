@@ -4,21 +4,30 @@
 {% block content %}
 <div class="stack">
 
-  <!-- Header + Scan Now -->
+  <!-- Header + Scan Now / Refresh OUI -->
   <div class="filter-bar">
     <div>
       <h1 style="margin:0; font-size:17px;">Network Devices ({{ total_count }})</h1>
       <div class="muted" style="font-size:12px;">
         {% if scanned %}
           Active LAN scan completed (IEEE OUI, Reverse DNS, Bonjour, SSDP, NetBIOS, Roku, Cast, Sonos, HTTP).
+        {% elif oui_updated %}
+          Downloaded latest IEEE OUI database ({{ oui_status.entries }} vendors) and re-matched devices.
+        {% elif oui_error %}
+          Could not download IEEE OUI CSV (offline or IEEE unreachable) — continuing with local {{ oui_status.source }}.
         {% else %}
-          Identified via IEEE MAC vendor lookup &amp; local LAN protocols · click any device for raw probe evidence.
+          Local {{ oui_status.source }} ({{ oui_status.entries }} vendors, {{ oui_status.updated }}) · click any device for raw probe evidence.
         {% endif %}
       </div>
     </div>
-    <form method="post" action="/devices/scan" style="margin:0;">
-      <button type="submit" class="btn btn-primary">Scan LAN now</button>
-    </form>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <form method="post" action="/devices/refresh-oui" style="margin:0;">
+        <button type="submit" class="btn">Refresh IEEE OUI</button>
+      </form>
+      <form method="post" action="/devices/scan" style="margin:0;">
+        <button type="submit" class="btn btn-primary">Scan LAN now</button>
+      </form>
+    </div>
   </div>
 
   <!-- Known / Unknown Review Progress Banner -->
