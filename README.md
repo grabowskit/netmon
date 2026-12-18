@@ -24,6 +24,27 @@ The result is classified into one state per cycle, lowest broken layer first:
 
 Two bad cycles open an incident; three good cycles close it. At the start and end of each incident netmon saves a snapshot (DHCP lease, routes, resolvers, ARP table, digs, curl stage timings, traceroute) to `incidents/`.
 
+## Web Dashboard
+
+An optional local web dashboard (`web/`) runs on your Mac alongside `netmon` — 100% self-contained on your LAN (no external CDNs, so it still loads during an outage). It adapts from a **Signal NOC Console** on desktop to a **Calm Home Utility** layout on your phone.
+
+```bash
+bash web/install-web.sh
+# Open http://127.0.0.1:8088 (or http://<mac-hostname>.local:8088 on your phone)
+```
+
+### Status — Probe Pipeline, Deco Mesh & 24h Fiber Bandwidth
+![netmon Status dashboard on desktop](docs/screenshots/status-desktop.png)
+
+### Network Devices — IEEE MAC Vendor Lookup & Multi-Protocol Discovery
+![netmon Devices inventory on desktop](docs/screenshots/devices-desktop.png)
+
+### History — Daily/Weekly Bandwidth & Time-of-Day Averages
+![netmon History and bandwidth charts on desktop](docs/screenshots/history-desktop.png)
+
+### Mobile View — Calm Home Utility
+<img src="docs/screenshots/status-mobile.png" alt="netmon Status dashboard on phone" width="320" />
+
 ## Install
 
 Requires macOS (uses BSD `ping`/`route`/`ipconfig`). No sudo, no dependencies.
