@@ -190,6 +190,25 @@ def incident_detail(request: Request, name: str):
     )
 
 
+@app.post("/speedtest/run")
+def run_speedtest_now(next_url: str = Form("/")):
+    import subprocess
+    import sys
+
+    root = get_netmon_dir()
+    script = root / "speedtest_probe.py"
+    if script.is_file():
+        subprocess.Popen(
+            [sys.executable, str(script)],
+            cwd=str(root),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    safe_next = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/"
+    sep = "&" if "?" in safe_next else "?"
+    return RedirectResponse(url=f"{safe_next}{sep}speedtest=started", status_code=303)
+
+
 @app.get("/healthz")
 def healthz():
     return {"status": "ok"}

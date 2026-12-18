@@ -317,6 +317,7 @@ def get_status_context(db_path: Path | None = None, netmon_dir: Path | None = No
         "watched_latest": [dict(r) for r in watched_latest],
         "unknown_devices": unknown_devices,
         "unknown_count": unknown_count,
+        "bandwidth": get_bandwidth_context(window="24h", db_path=db),
         "recent_events": recent_events,
         "samples_24h_count": len(samples_24h),
         "incidents_dir_exists": (root / "incidents").exists(),
@@ -467,6 +468,7 @@ def get_history_context(
         "watched_summary": watched_summary,
         "wifi_summary": wifi_summary,
         "state_breakdown": state_breakdown,
+        "bandwidth": get_bandwidth_context(window=window, anchor_day=anchor_day, db_path=db),
         "snapshots": snapshots,
     }
 
@@ -750,4 +752,206 @@ def merge_private_mac_device(new_device_id: int, target_device_id: int, db_path:
         )
         conn.execute("DELETE FROM devices WHERE id = ?", (new_device_id,))
         return True
+
+
+# ==================== INTERNET BANDWIDTH CHARTS ====================
+
+def _nice_ceil(value: float) -> int:
+    """Round a peak Mbps value up to a clean chart ceiling (e.g., 100, 250, 500, 1000, 1200)."""
+    if value <= 50:
+        return 50
+    for step in (100, 200, 300, 500, 750, 1000, 1200, 1500, 2000, 2500, 5000, 10000):
+        if value <= step:
+            return step
+    return int(((value // 1000) + 1) * 1000)
+
+
+def build_bandwidth_chart(
+    rows: list[dict[str, Any]],
+    width: int = 680,
+    height: int = 190,
+) -> dict[str, Any]:
+    """Build inline SVG paths, gridlines, ticks, and hover points for Download/Upload Mbps."""
+    if not rows:
+        return {"width": width, "height": height, "down_path": "", "up_path": "", "points": [], "y_ticks": [], "x_ticks": [], "y_max": 0}
+
+    pad_l, pad_r, pad_t, pad_b = 46, 14, 14, 26
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+
+    peak = max(max(float(r["down_mbps"]), float(r["up_mbps"])) for r in rows)
+    y_max = _nice_ceil(peak * 1.08)
+
+    def y_of(mbps: float) -> float:
+        ratio = max(0.0, min(1.0, mbps / y_max)) if y_max else 0.0
+        return pad_t + plot_h * (1.0 - ratio)
+
+    n = len(rows)
+    points: list[dict[str, Any]] = []
+    down_coords: list[str] = []
+    up_coords: list[str] = []
+
+    for i, r in enumerate(rows):
+        x = pad_l + (plot_w / 2.0 if n == 1 else (i / (n - 1)) * plot_w)
+        yd = y_of(float(r["down_mbps"]))
+        yu = y_of(float(r["up_mbps"]))
+        ts = str(r["ts"])
+        label = ts[11:16] if len(ts) >= 16 else ts
+        points.append(
+            {
+                "x": round(x, 1),
+                "y_down": round(yd, 1),
+                "y_up": round(yu, 1),
+                "ts": ts,
+                "label": label,
+                "down_mbps": round(float(r["down_mbps"]), 1),
+                "up_mbps": round(float(r["up_mbps"]), 1),
+                "ping_ms": r.get("ping_ms"),
+            }
+        )
+        cmd = "M" if i == 0 else "L"
+        down_coords.append(f"{cmd}{x:.1f},{yd:.1f}")
+        up_coords.append(f"{cmd}{x:.1f},{yu:.1f}")
+
+    y_ticks = []
+    for frac in (0.0, 0.333, 0.667, 1.0):
+        val = int(round(y_max * frac))
+        y_ticks.append({"val": val, "y": round(y_of(val), 1)})
+
+    x_ticks = []
+    if n == 1:
+        x_ticks.append({"x": points[0]["x"], "label": points[0]["label"], "anchor": "middle"})
+    else:
+        idxs = [0, n // 2, n - 1] if n >= 3 else [0, n - 1]
+        for pos, idx in enumerate(idxs):
+            anchor = "start" if pos == 0 else ("end" if pos == len(idxs) - 1 else "middle")
+            ts = points[idx]["ts"]
+            lbl = ts[5:16].replace("T", " ") if len(ts) >= 16 and rows[0]["ts"][:10] != rows[-1]["ts"][:10] else points[idx]["label"]
+            x_ticks.append({"x": points[idx]["x"], "label": lbl, "anchor": anchor})
+
+    return {
+        "width": width,
+        "height": height,
+        "pad_l": pad_l,
+        "pad_r": pad_r,
+        "down_path": " ".join(down_coords) if n >= 2 else "",
+        "up_path": " ".join(up_coords) if n >= 2 else "",
+        "points": points,
+        "y_ticks": y_ticks,
+        "x_ticks": x_ticks,
+        "y_max": y_max,
+    }
+
+
+def get_bandwidth_context(
+    window: str = "24h",
+    anchor_day: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    db = db_path or get_db_path()
+    with connect(db) as conn:
+        latest_row = conn.execute(
+            "SELECT * FROM speedtests ORDER BY ts DESC LIMIT 1"
+        ).fetchone()
+        latest = dict(latest_row) if latest_row else None
+
+        if not latest:
+            return {
+                "latest": None,
+                "rows": [],
+                "stats": None,
+                "chart": build_bandwidth_chart([]),
+                "time_of_day": [],
+            }
+
+        if window == "7d":
+            day = anchor_day or latest["ts"][:10]
+            try:
+                end_dt = datetime.strptime(day, "%Y-%m-%d")
+            except ValueError:
+                end_dt = datetime.now()
+            start_ts = (end_dt - timedelta(days=6)).strftime("%Y-%m-%dT00:00:00")
+            end_ts = f"{day}T23:59:59"
+        elif window == "today":
+            day = anchor_day or latest["ts"][:10]
+            start_ts = f"{day}T00:00:00"
+            end_ts = f"{day}T23:59:59"
+        else:  # 24h relative to latest sample
+            try:
+                ref_dt = datetime.fromisoformat(latest["ts"])
+            except ValueError:
+                ref_dt = datetime.now()
+            start_ts = (ref_dt - timedelta(hours=24)).isoformat(timespec="seconds")
+            end_ts = latest["ts"]
+
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT ts, tool, down_mbps, up_mbps, ping_ms, rpm, server
+                FROM speedtests
+                WHERE ts >= ? AND ts <= ?
+                ORDER BY ts ASC
+                """,
+                (start_ts, end_ts),
+            ).fetchall()
+        ]
+
+    if not rows:
+        return {
+            "latest": latest,
+            "rows": [],
+            "stats": None,
+            "chart": build_bandwidth_chart([]),
+            "time_of_day": [],
+        }
+
+    downs = [float(r["down_mbps"]) for r in rows]
+    ups = [float(r["up_mbps"]) for r in rows]
+    stats = {
+        "count": len(rows),
+        "down_avg": round(sum(downs) / len(downs), 1),
+        "down_min": round(min(downs), 1),
+        "down_max": round(max(downs), 1),
+        "up_avg": round(sum(ups) / len(ups), 1),
+        "up_min": round(min(ups), 1),
+        "up_max": round(max(ups), 1),
+    }
+
+    # Time-of-day buckets so fiber evening/peak dips stand out immediately
+    buckets = [
+        ("Overnight (00–06)", 0, 6),
+        ("Morning (06–12)", 6, 12),
+        ("Afternoon (12–18)", 12, 18),
+        ("Evening (18–24)", 18, 24),
+    ]
+    time_of_day = []
+    for label, h_lo, h_hi in buckets:
+        b_downs, b_ups = [], []
+        for r in rows:
+            try:
+                hr = int(str(r["ts"])[11:13])
+            except (ValueError, IndexError):
+                continue
+            if h_lo <= hr < h_hi:
+                b_downs.append(float(r["down_mbps"]))
+                b_ups.append(float(r["up_mbps"]))
+        if b_downs:
+            time_of_day.append(
+                {
+                    "period": label,
+                    "count": len(b_downs),
+                    "down_avg": round(sum(b_downs) / len(b_downs), 1),
+                    "up_avg": round(sum(b_ups) / len(b_ups), 1),
+                }
+            )
+
+    return {
+        "latest": latest,
+        "rows": rows,
+        "stats": stats,
+        "chart": build_bandwidth_chart(rows),
+        "time_of_day": time_of_day,
+    }
+
 

@@ -62,3 +62,11 @@ WATCH_LINK_LOCAL=1
 # DECO_HOST=""          # main Deco; defaults to the default gateway
 # DECO_INTERVAL=180
 # DECO_STUCK_MIN=10     # handshakes started, none finished = stuck
+
+# Periodic Internet bandwidth test (download & upload Mbps) written to
+# logs/speedtest-<date>.csv. Uses macOS's built-in `networkQuality -s -c`
+# by default (no extra install needed), or Ookla's `speedtest` CLI if
+# SPEEDTEST_TOOL="ookla". Set SPEEDTEST_INTERVAL=0 to disable.
+SPEEDTEST_INTERVAL=3600
+# SPEEDTEST_TOOL="auto"
+

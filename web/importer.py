@@ -288,6 +288,52 @@ def _import_events_log(conn: sqlite3.Connection, path: Path) -> int:
     return len(rows)
 
 
+def _import_speedtest_csv(conn: sqlite3.Connection, path: Path) -> int:
+    lines, header, new_offset = _read_new_lines(conn, path)
+    if not lines:
+        return 0
+    start_idx = 0
+    if header is None:
+        header = lines[0]
+        start_idx = 1
+    elif lines[0] == header:
+        start_idx = 1
+
+    rows: list[tuple[Any, ...]] = []
+    for line in lines[start_idx:]:
+        if not line.strip():
+            continue
+        vals = next(csv.reader(io.StringIO(line)))
+        if len(vals) < 4 or vals[0] == "ts":
+            continue
+        down = _to_float(vals[2])
+        up = _to_float(vals[3])
+        if down is None or up is None:
+            continue
+        rows.append(
+            (
+                vals[0].strip(),
+                vals[1].strip(),
+                down,
+                up,
+                _to_float(vals[4] if len(vals) > 4 else ""),
+                _to_float(vals[5] if len(vals) > 5 else ""),
+                vals[6].strip() if len(vals) > 6 else "",
+            )
+        )
+
+    if rows:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO speedtests (ts, tool, down_mbps, up_mbps, ping_ms, rpm, server)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+    _save_offset(conn, path, new_offset, header)
+    return len(rows)
+
+
 def import_all(netmon_dir: Path | None = None, db_path: Path | None = None) -> dict[str, int]:
     """Scan netmon logs/ directory and import any newly appended rows into SQLite."""
     root = netmon_dir or get_netmon_dir()
@@ -295,7 +341,7 @@ def import_all(netmon_dir: Path | None = None, db_path: Path | None = None) -> d
     init_db(db)
 
     logdir = root / "logs"
-    counts = {"probes": 0, "watched": 0, "deco_clients": 0, "deco_wifi": 0, "events": 0}
+    counts = {"probes": 0, "watched": 0, "deco_clients": 0, "deco_wifi": 0, "speedtests": 0, "events": 0}
     if not logdir.exists():
         return counts
 
@@ -308,6 +354,8 @@ def import_all(netmon_dir: Path | None = None, db_path: Path | None = None) -> d
             counts["deco_clients"] += _import_deco_clients_csv(conn, path)
         for path in sorted(logdir.glob("deco-wifi-*.csv")):
             counts["deco_wifi"] += _import_deco_wifi_csv(conn, path)
+        for path in sorted(logdir.glob("speedtest-*.csv")):
+            counts["speedtests"] += _import_speedtest_csv(conn, path)
         events_path = logdir / "events.log"
         if events_path.exists():
             counts["events"] += _import_events_log(conn, events_path)
