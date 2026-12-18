@@ -75,7 +75,7 @@ a:hover { text-decoration: underline; }
 .mobile-bottom-nav {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 20;
   background: var(--card); border-top: 1px solid var(--border);
-  display: grid; grid-template-columns: repeat(2, 1fr);
+  display: grid; grid-template-columns: repeat(3, 1fr);
 }
 .mobile-bottom-nav a {
   text-align: center; padding: 12px 8px; font-size: 12px; font-weight: 600;
@@ -172,3 +172,37 @@ pre.snapshot {
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
   padding: 14px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5;
 }
+
+/* Phase 2 Forms, Buttons, Progress & Device Cards */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+  border: 1px solid var(--border); background: var(--card); color: var(--fg);
+  cursor: pointer; text-decoration: none;
+}
+.btn:hover { background: var(--card-subtle); text-decoration: none; }
+.btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+.btn-primary:hover { opacity: 0.92; background: var(--primary); }
+.btn-sm { padding: 4px 9px; font-size: 12px; }
+
+.input, .select, .textarea {
+  width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 13px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+  font-family: var(--sans);
+}
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; color: var(--fg); }
+
+.progress-track { width: 100%; height: 7px; background: var(--card-subtle); border-radius: 999px; overflow: hidden; }
+.progress-fill { height: 100%; background: var(--ok); border-radius: 999px; }
+
+.device-row:hover { background: var(--card-subtle); }
+.list-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.list-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-bottom: 1px solid var(--border-subtle);
+  color: var(--fg); text-decoration: none;
+}
+.list-row:last-child { border-bottom: none; }
+.list-row:hover { background: var(--card-subtle); text-decoration: none; }
+

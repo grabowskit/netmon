@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block title %}{{ device.nickname }} · netmon{% endblock %}
+{% block mobile_meta %}{{ device.owner }}{% endblock %}
+{% block content %}
+<div class="stack">
+
+  <div class="row-between" style="flex-wrap:wrap;">
+    <div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <h1 style="margin:0; font-size:18px;">{{ device.nickname }}</h1>
+        <span class="badge badge-mono tone-{{ 'ok' if device.status == 'trusted' else ('warn' if device.status == 'guest' else 'error') }}">{{ device.status }}</span>
+        {% if device.is_private_mac %}
+          <span class="badge badge-mono tone-info">Private Wi-Fi MAC</span>
+        {% endif %}
+      </div>
+      <div class="muted" style="font-size:12px; margin-top:3px;">{{ device.confidence_note or 'Identified from Deco client list' }}</div>
+    </div>
+    <a href="/devices" style="font-size:12px;">← Back to Devices</a>
+  </div>
+
+  {% if saved %}
+  <div class="card card-compact" style="border-color: var(--ok); color: var(--ok); font-size:13px; font-weight:600;">
+    Saved inventory changes.
+  </div>
+  {% endif %}
+
+  {% if device.suggested_merge_device_id and device.status == 'unknown' %}
+  <div class="card card-compact row-between" style="border-color: var(--warn); flex-wrap:wrap;">
+    <div>
+      <div style="font-weight:600; font-size:13px;">{{ device.target_nickname }} with a new private address?</div>
+      <div class="muted" style="font-size:12px;">Matched hostname/Bonjour name against existing trusted entry ({{ device.target_owner }}).</div>
+    </div>
+    <form method="post" action="/devices/{{ device.id }}/confirm-merge" style="margin:0;">
+      <input type="hidden" name="target_device_id" value="{{ device.suggested_merge_device_id }}" />
+      <input type="hidden" name="next_url" value="/devices/{{ device.suggested_merge_device_id }}" />
+      <button type="submit" class="btn btn-primary">Confirm &amp; Merge MAC</button>
+    </form>
+  </div>
+  {% endif %}
+
+  <!-- Key Facts -->
+  <div class="pipeline-grid">
+    <div class="card card-compact">
+      <div class="section-label" style="margin-bottom:4px;">Node &amp; Band</div>
+      <div style="font-weight:600;">{{ device.last_node or '—' }} · {{ device.last_band or '—' }}</div>
+      <div class="muted mono" style="font-size:11px; margin-top:2px;">IP: {{ device.last_ip or '—' }}</div>
+    </div>
+    <div class="card card-compact">
+      <div class="section-label" style="margin-bottom:4px;">Maker &amp; OS</div>
+      <div style="font-weight:600;">{{ device.maker or 'Unknown' }}</div>
+      <div class="muted" style="font-size:12px; margin-top:2px;">{{ device.os_guess or 'Unknown OS' }}</div>
+    </div>
+    <div class="card card-compact">
+      <div class="section-label" style="margin-bottom:4px;">Online Since / Uptime</div>
+      <div class="mono" style="font-weight:600; font-size:12px;">{{ device.uptime_text or device.online_since or '—' }}</div>
+      <div class="muted mono" style="font-size:11px; margin-top:2px;">Last seen: {{ device.last_seen or '—' }}</div>
+    </div>
+    <div class="card card-compact">
+      <div class="section-label" style="margin-bottom:4px;">Known MACs ({{ macs|length }})</div>
+      <div class="mono" style="font-size:12px; font-weight:600;">{{ device.primary_mac }}</div>
+      {% if macs|length > 1 %}
+      <div class="muted mono" style="font-size:11px; margin-top:2px;">+{{ macs|length - 1 }} rotated alias{{ 'es' if macs|length > 2 else '' }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Claim / Rename / Edit Form -->
+  <form method="post" action="/devices/{{ device.id }}/update" class="card stack">
+    <div class="section-label" style="margin:0;">Claim, Rename, or Update Trust Status</div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="nickname">Nickname</label>
+        <input id="nickname" name="nickname" class="input" value="{{ device.nickname }}" required />
+      </div>
+      <div class="field">
+        <label for="owner">Owner</label>
+        <select id="owner" name="owner" class="select">
+          {% for o in owner_choices %}
+          <option value="{{ o }}" {{ 'selected' if device.owner == o else '' }}>{{ o }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="device_type">Device Type</label>
+        <select id="device_type" name="device_type" class="select">
+          {% for t in type_choices %}
+          <option value="{{ t }}" {{ 'selected' if device.device_type == t else '' }}>{{ t }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="status">Trust Status</label>
+        <select id="status" name="status" class="select">
+          {% for s in status_choices %}
+          <option value="{{ s }}" {{ 'selected' if device.status == s else '' }}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="notes">Notes (optional)</label>
+      <input id="notes" name="notes" class="input" value="{{ device.notes or '' }}" placeholder="e.g., Reserved IP in Deco, basement smart plug" />
+    </div>
+    <div class="row-between" style="flex-wrap:wrap;">
+      <button type="submit" class="btn btn-primary">Save Changes</button>
+      <span class="muted" style="font-size:12px;">Blocking a device stays in the TP-Link Deco app.</span>
+    </div>
+  </form>
+
+  <!-- Raw Probe Answers -->
+  <div>
+    <div class="section-label">Raw Probe Evidence</div>
+    <div class="card stack" style="gap:10px;">
+      {% for probe_name, payload in probes.items() %}
+      <div>
+        <div class="mono" style="font-size:12px; font-weight:700; text-transform:uppercase; color:var(--primary);">{{ probe_name }}</div>
+        <pre class="snapshot" style="margin:4px 0 0; padding:10px;">{{ payload | tojson(indent=2) }}</pre>
+      </div>
+      {% else %}
+      <div class="muted" style="font-size:12px;">No raw probe data recorded yet. Run "Scan LAN now" from the Devices page.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Connection History (Node / Band Transitions) -->
+  {% if transitions %}
+  <div>
+    <div class="section-label">Connection History (node, band &amp; IP changes)</div>
+    <div class="table-wrap">
+      <table class="mono tabular">
+        <thead><tr><th>Timestamp</th><th>Node</th><th>Band</th><th>IP</th><th>MAC</th></tr></thead>
+        <tbody>
+          {% for t in transitions %}
+          <tr>
+            <td>{{ t.ts }}</td>
+            <td style="font-family:var(--sans); font-weight:600;">{{ t.node }}</td>
+            <td>{{ t.band }}</td>
+            <td>{{ t.ip }}</td>
+            <td class="muted">{{ t.mac }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Related Events -->
+  {% if events %}
+  <div>
+    <div class="section-label">Recent Device Events ({{ events|length }})</div>
+    <div class="event-list">
+      {% for e in events %}
+      <div class="event-item">
+        <span class="dot dot-{{ e.severity }}" style="margin-top:5px;"></span>
+        <div class="event-body">
+          <div class="event-head">
+            <span class="mono" style="font-size:12px; font-weight:600;">{{ e.event_type }}</span>
+            <span class="mono muted" style="font-size:11px;">{{ e.ts }}</span>
+          </div>
+          <div class="event-msg">{{ e.message }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

@@ -78,6 +78,41 @@ CREATE TABLE IF NOT EXISTS import_state (
     byte_offset INTEGER NOT NULL DEFAULT 0,
     header_line TEXT
 );
+
+CREATE TABLE IF NOT EXISTS devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    primary_mac TEXT UNIQUE NOT NULL,
+    nickname TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT 'Unknown',
+    device_type TEXT NOT NULL DEFAULT 'other',
+    status TEXT NOT NULL DEFAULT 'unknown',
+    is_private_mac INTEGER NOT NULL DEFAULT 0,
+    maker TEXT DEFAULT '',
+    hostname TEXT DEFAULT '',
+    bonjour_name TEXT DEFAULT '',
+    os_guess TEXT DEFAULT '',
+    uptime_text TEXT DEFAULT '',
+    confidence_note TEXT DEFAULT '',
+    last_node TEXT DEFAULT '',
+    last_band TEXT DEFAULT '',
+    last_ip TEXT DEFAULT '',
+    first_seen TEXT DEFAULT '',
+    online_since TEXT DEFAULT '',
+    last_seen TEXT DEFAULT '',
+    suggested_merge_device_id INTEGER,
+    notes TEXT DEFAULT '',
+    probes_json TEXT DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS device_macs (
+    mac TEXT PRIMARY KEY,
+    device_id INTEGER NOT NULL,
+    is_private_mac INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT DEFAULT '',
+    last_seen TEXT DEFAULT '',
+    FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_device_macs_device_id ON device_macs (device_id);
 """
 
 

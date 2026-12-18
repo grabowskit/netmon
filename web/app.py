@@ -1,4 +1,4 @@
-"""FastAPI application for the netmon read-only dashboard (Phase 1)."""
+"""FastAPI application for the netmon web dashboard (Phases 1 & 2)."""
 
 from __future__ import annotations
 
@@ -6,23 +6,39 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .db import get_db_path, get_netmon_dir, init_db
 from .importer import import_all
-from .queries import get_history_context, get_status_context, read_incident_snapshot
+from .queries import (
+    get_device_detail_context,
+    get_devices_context,
+    get_history_context,
+    get_status_context,
+    merge_private_mac_device,
+    read_incident_snapshot,
+    update_device,
+)
+from .scanner import sync_inventory
 
 WEB_DIR = Path(__file__).resolve().parent
 TEMPLATES = Jinja2Templates(directory=str(WEB_DIR / "templates"))
 
 
+def _sync_passive() -> None:
+    db = get_db_path()
+    root = get_netmon_dir()
+    import_all(root, db)
+    sync_inventory(db, root, run_active_probes=False)
+
+
 async def _periodic_import_loop(stop_event: asyncio.Event, interval_s: float = 10.0) -> None:
     while not stop_event.is_set():
         try:
-            await asyncio.to_thread(import_all, get_netmon_dir(), get_db_path())
+            await asyncio.to_thread(_sync_passive)
         except Exception:
             pass
         try:
@@ -34,7 +50,7 @@ async def _periodic_import_loop(stop_event: asyncio.Event, interval_s: float = 1
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db(get_db_path())
-    import_all(get_netmon_dir(), get_db_path())
+    _sync_passive()
     stop_event = asyncio.Event()
     task = asyncio.create_task(_periodic_import_loop(stop_event))
     try:
@@ -50,7 +66,7 @@ app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="stati
 
 @app.get("/", response_class=HTMLResponse)
 def status_page(request: Request):
-    import_all(get_netmon_dir(), get_db_path())
+    _sync_passive()
     ctx = get_status_context(get_db_path(), get_netmon_dir())
     ctx.update({"request": request, "active_page": "status"})
     return TEMPLATES.TemplateResponse(request, "status.html", ctx)
@@ -58,10 +74,94 @@ def status_page(request: Request):
 
 @app.get("/partials/status", response_class=HTMLResponse)
 def status_partial(request: Request):
-    import_all(get_netmon_dir(), get_db_path())
+    _sync_passive()
     ctx = get_status_context(get_db_path(), get_netmon_dir())
     ctx.update({"request": request, "active_page": "status"})
     return TEMPLATES.TemplateResponse(request, "partials/status_partial.html", ctx)
+
+
+@app.get("/devices", response_class=HTMLResponse)
+def devices_page(
+    request: Request,
+    owner: str = Query("all"),
+    node: str = Query("all"),
+    status: str = Query("all"),
+    q: str = Query(""),
+    scanned: int = Query(0),
+):
+    _sync_passive()
+    ctx = get_devices_context(owner=owner, node=node, status=status, q=q, db_path=get_db_path())
+    ctx.update({"request": request, "active_page": "devices", "scanned": bool(scanned)})
+    return TEMPLATES.TemplateResponse(request, "devices.html", ctx)
+
+
+@app.post("/devices/scan")
+def devices_scan():
+    db = get_db_path()
+    root = get_netmon_dir()
+    import_all(root, db)
+    sync_inventory(db, root, run_active_probes=True)
+    return RedirectResponse(url="/devices?scanned=1", status_code=303)
+
+
+@app.get("/devices/{device_id}", response_class=HTMLResponse)
+def device_detail_page(request: Request, device_id: int, saved: int = Query(0)):
+    _sync_passive()
+    ctx = get_device_detail_context(device_id, get_db_path())
+    if ctx is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    status_ctx = get_status_context(get_db_path(), get_netmon_dir())
+    ctx.update(
+        {
+            "request": request,
+            "active_page": "devices",
+            "saved": bool(saved),
+            "unknown_count": status_ctx["unknown_count"],
+        }
+    )
+    return TEMPLATES.TemplateResponse(request, "device_detail.html", ctx)
+
+
+@app.post("/devices/{device_id}/update")
+def device_update(
+    device_id: int,
+    nickname: str = Form(""),
+    owner: str = Form("Unknown"),
+    device_type: str = Form("other"),
+    status: str = Form("unknown"),
+    notes: str = Form(""),
+):
+    ok = update_device(device_id, nickname, owner, device_type, status, notes, get_db_path())
+    if not ok:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return RedirectResponse(url=f"/devices/{device_id}?saved=1", status_code=303)
+
+
+@app.post("/devices/{device_id}/quick-claim")
+def device_quick_claim(
+    device_id: int,
+    owner: str = Form("Thomas"),
+    status: str = Form("trusted"),
+    next_url: str = Form("/devices"),
+):
+    ok = update_device(device_id, "", owner, "other", status, "", get_db_path())
+    if not ok:
+        raise HTTPException(status_code=404, detail="Device not found")
+    safe_next = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/devices"
+    return RedirectResponse(url=safe_next, status_code=303)
+
+
+@app.post("/devices/{device_id}/confirm-merge")
+def device_confirm_merge(
+    device_id: int,
+    target_device_id: int = Form(...),
+    next_url: str = Form("/devices"),
+):
+    ok = merge_private_mac_device(device_id, target_device_id, get_db_path())
+    if not ok:
+        raise HTTPException(status_code=404, detail="Device merge failed")
+    safe_next = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/devices"
+    return RedirectResponse(url=safe_next, status_code=303)
 
 
 @app.get("/history", response_class=HTMLResponse)
@@ -71,9 +171,10 @@ def history_page(
     category: str = Query("all", pattern="^(all|outage|radio|device|deco)$"),
     day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ):
-    import_all(get_netmon_dir(), get_db_path())
+    _sync_passive()
     ctx = get_history_context(window=window, category=category, day=day, db_path=get_db_path(), netmon_dir=get_netmon_dir())
-    ctx.update({"request": request, "active_page": "history"})
+    status_ctx = get_status_context(get_db_path(), get_netmon_dir())
+    ctx.update({"request": request, "active_page": "history", "unknown_count": status_ctx["unknown_count"]})
     return TEMPLATES.TemplateResponse(request, "history.html", ctx)
 
 

@@ -29,12 +29,18 @@
           <span>Status</span>
           <span class="muted">10s</span>
         </a>
+        <a href="/devices" class="{{ 'active' if active_page == 'devices' else '' }}">
+          <span>Devices</span>
+          {% if unknown_count is defined and unknown_count > 0 %}
+            <span class="badge badge-mono tone-warn" style="padding:1px 6px; font-size:11px;">{{ unknown_count }}</span>
+          {% endif %}
+        </a>
         <a href="/history" class="{{ 'active' if active_page == 'history' else '' }}">
           <span>History</span>
         </a>
       </nav>
       <div class="noc-footer">
-        Phase 1 · Read-only<br />
+        Phase 2 · Inventory<br />
         macOS LAN monitor
       </div>
     </aside>
@@ -47,6 +53,9 @@
   <!-- Phone Bottom Tab Bar (Calm Home Utility) -->
   <nav class="mobile-bottom-nav">
     <a href="/" class="{{ 'active' if active_page == 'status' else '' }}">Status</a>
+    <a href="/devices" class="{{ 'active' if active_page == 'devices' else '' }}">
+      Devices{% if unknown_count is defined and unknown_count > 0 %} ({{ unknown_count }}){% endif %}
+    </a>
     <a href="/history" class="{{ 'active' if active_page == 'history' else '' }}">History</a>
   </nav>
 </body>

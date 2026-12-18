@@ -217,6 +217,48 @@
     {% endif %}
   </div>
 
+  <!-- Inline Triage for Unknown Devices & Private-MAC Rotations -->
+  {% if unknown_devices %}
+  <div>
+    <div class="row-between" style="margin-bottom:8px;">
+      <div class="section-label" style="margin:0;">Needs a Quick Look ({{ unknown_count }} unclaimed)</div>
+      <a href="/devices?status=unknown" style="font-size:12px;">Review all →</a>
+    </div>
+    <div class="stack" style="gap:8px;">
+      {% for d in unknown_devices[:3] %}
+      <div class="card card-compact row-between" style="flex-wrap:wrap; border-color: var(--{{ 'warn' if d.suggested_merge_device_id else 'border' }});">
+        <div>
+          {% if d.suggested_merge_device_id %}
+            <div style="font-weight:600; font-size:13px;">{{ d.target_nickname }} with a new private address?</div>
+            <div class="muted" style="font-size:12px;">Matched on {{ d.last_node or 'Deco' }} {{ d.last_band }} · {{ d.primary_mac }}</div>
+          {% else %}
+            <div style="font-weight:600; font-size:13px;">{{ d.nickname }}</div>
+            <div class="muted" style="font-size:12px;">{{ d.last_node or 'Deco' }} {{ d.last_band }} · {{ d.maker or d.primary_mac }}</div>
+          {% endif %}
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          {% if d.suggested_merge_device_id %}
+          <form method="post" action="/devices/{{ d.id }}/confirm-merge" style="margin:0;">
+            <input type="hidden" name="target_device_id" value="{{ d.suggested_merge_device_id }}" />
+            <input type="hidden" name="next_url" value="/" />
+            <button type="submit" class="btn btn-sm btn-primary">Confirm</button>
+          </form>
+          {% else %}
+          <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
+            <input type="hidden" name="owner" value="Guest" />
+            <input type="hidden" name="status" value="guest" />
+            <input type="hidden" name="next_url" value="/" />
+            <button type="submit" class="btn btn-sm">Mark Guest</button>
+          </form>
+          {% endif %}
+          <a href="/devices/{{ d.id }}" class="btn btn-sm">Inspect</a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Shared Recent Events Preview -->
   {% if recent_events %}
   <div>
