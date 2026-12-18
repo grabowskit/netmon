@@ -1,0 +1,174 @@
+/* netmon web — Hybrid Responsive UI (Desktop: Signal NOC Console, Phone: Calm Home Utility)
+   100% self-contained: works on LAN even when the internet is completely down. */
+
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --card-subtle: #f1f3f6;
+  --border: #dfe3ea;
+  --border-subtle: #eceff4;
+  --fg: #111827;
+  --muted: #5b6472;
+  --primary: #2563eb;
+  --primary-fg: #ffffff;
+  --ok: #15803d;
+  --ok-bg: rgba(21, 128, 61, 0.12);
+  --warn: #b45309;
+  --warn-bg: rgba(180, 83, 9, 0.13);
+  --error: #b91c1c;
+  --error-bg: rgba(185, 28, 28, 0.12);
+  --info: #1d4ed8;
+  --info-bg: rgba(29, 78, 216, 0.11);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --card: #161b22;
+    --card-subtle: #1c222b;
+    --border: #2a323e;
+    --border-subtle: #212832;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --primary: #3b82f6;
+    --primary-fg: #ffffff;
+    --ok: #3fb950;
+    --ok-bg: rgba(63, 185, 80, 0.16);
+    --warn: #e3b341;
+    --warn-bg: rgba(227, 179, 65, 0.16);
+    --error: #f85149;
+    --error-bg: rgba(248, 81, 73, 0.16);
+    --info: #58a6ff;
+    --info-bg: rgba(88, 166, 255, 0.16);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.45; }
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.mono { font-family: var(--mono); }
+.tabular { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+
+/* App Shell: Phone default (Calm Home Utility) */
+.desktop-sidebar { display: none; }
+.desktop-only { display: none; }
+.mobile-only { display: block; }
+
+.mobile-topbar {
+  position: sticky; top: 0; z-index: 20;
+  background: var(--card); border-bottom: 1px solid var(--border);
+  padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;
+}
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; color: var(--fg); }
+.dot { width: 9px; height: 9px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+.dot-ok { background: var(--ok); }
+.dot-warn { background: var(--warn); }
+.dot-error { background: var(--error); }
+.dot-info { background: var(--info); }
+
+.main-wrap { padding: 14px 14px 76px; max-width: 1120px; margin: 0 auto; }
+
+.mobile-bottom-nav {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 20;
+  background: var(--card); border-top: 1px solid var(--border);
+  display: grid; grid-template-columns: repeat(2, 1fr);
+}
+.mobile-bottom-nav a {
+  text-align: center; padding: 12px 8px; font-size: 12px; font-weight: 600;
+  color: var(--muted); text-decoration: none; border-top: 2px solid transparent;
+}
+.mobile-bottom-nav a.active { color: var(--primary); border-top-color: var(--primary); }
+
+/* Desktop >= 768px: Signal NOC Console */
+@media (min-width: 768px) {
+  .mobile-topbar, .mobile-bottom-nav, .mobile-only { display: none !important; }
+  .desktop-only { display: block; }
+  .app-shell { display: grid; grid-template-columns: 196px 1fr; min-height: 100vh; }
+  .desktop-sidebar {
+    display: flex; flex-direction: column; gap: 16px;
+    background: var(--card); border-right: 1px solid var(--border);
+    padding: 16px 12px; position: sticky; top: 0; height: 100vh;
+  }
+  .noc-logo { display: flex; align-items: center; gap: 8px; padding: 2px 6px; }
+  .noc-mark {
+    font-family: var(--mono); font-size: 11px; font-weight: 700;
+    background: var(--primary); color: var(--primary-fg);
+    padding: 3px 6px; border-radius: 5px;
+  }
+  .noc-nav { display: flex; flex-direction: column; gap: 4px; }
+  .noc-nav a {
+    font-family: var(--mono); font-size: 12px; padding: 8px 10px; border-radius: 7px;
+    color: var(--muted); text-decoration: none; display: flex; justify-content: space-between;
+  }
+  .noc-nav a:hover { background: var(--card-subtle); color: var(--fg); }
+  .noc-nav a.active { background: var(--card-subtle); color: var(--fg); font-weight: 600; }
+  .noc-footer { margin-top: auto; padding: 8px 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); border-top: 1px solid var(--border-subtle); }
+  .main-wrap { padding: 20px 24px 32px; width: 100%; }
+}
+
+/* Shared Components */
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.section-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 8px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.card-compact { padding: 12px; border-radius: 10px; }
+
+.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
+.badge-mono { border-radius: 6px; font-family: var(--mono); font-size: 12px; }
+.tone-ok { background: var(--ok-bg); color: var(--ok); }
+.tone-warn { background: var(--warn-bg); color: var(--warn); }
+.tone-error { background: var(--error-bg); color: var(--error); }
+.tone-info { background: var(--info-bg); color: var(--info); }
+
+.hero { border-radius: 16px; padding: 16px; border: 1px solid var(--border); }
+.hero.tone-ok { border-color: var(--ok); }
+.hero.tone-warn { border-color: var(--warn); }
+.hero.tone-error { border-color: var(--error); }
+.hero h2 { margin: 0; font-size: 16px; color: var(--fg); }
+.hero p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+
+/* Desktop NOC Strip & Pipeline */
+.noc-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border-subtle);
+}
+.pipeline-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1024px) { .pipeline-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.layer-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.layer-card.fail { border-color: var(--error); }
+.layer-card.warn { border-color: var(--warn); }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sparkline path { fill: none; stroke: var(--primary); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Tables */
+.table-wrap { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+th { color: var(--muted); font-weight: 600; font-family: var(--mono); font-size: 11px; text-transform: uppercase; }
+
+/* Filters & Chips */
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 12px; padding: 5px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card); color: var(--muted);
+  text-decoration: none; font-weight: 500;
+}
+.chip:hover { color: var(--fg); text-decoration: none; }
+.chip.active { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+
+/* Events & Preformatted Snapshot */
+.event-list { display: flex; flex-direction: column; gap: 8px; }
+.event-item { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; display: flex; align-items: flex-start; gap: 10px; }
+.event-body { min-width: 0; flex: 1; }
+.event-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.event-msg { font-size: 12px; color: var(--muted); margin-top: 3px; word-break: break-word; }
+
+pre.snapshot {
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+}

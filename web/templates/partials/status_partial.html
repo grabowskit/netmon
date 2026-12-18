@@ -1,0 +1,244 @@
+<div class="stack">
+
+  <!-- ==================== DESKTOP (>=768px): SIGNAL NOC CONSOLE ==================== -->
+  <div class="desktop-only stack">
+    <div class="noc-strip">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span class="badge badge-mono tone-{{ tone }}">{{ badge }}</span>
+        <span class="mono muted" style="font-size:12px;">
+          {% if latest %}
+            last={{ latest.ts }} · gw={{ latest.gateway or '-' }} ({{ latest.iface or '-' }}) · 24h={{ samples_24h_count }} samples
+          {% else %}
+            waiting for logs/netmon-*-v2.csv
+          {% endif %}
+        </span>
+      </div>
+      <span class="mono muted tabular" style="font-size:12px;">
+        {% if deco_nodes %}{{ deco_nodes|length }} nodes · {{ total_deco_clients }} clients{% endif %}
+        {% if open_incidents %} · {{ open_incidents|length }} open incident{{ 's' if open_incidents|length != 1 else '' }}{% endif %}
+      </span>
+    </div>
+
+    {% if open_incidents %}
+    <div class="stack" style="gap:8px;">
+      {% for inc in open_incidents %}
+      <div class="card card-compact" style="border-color: var(--{{ inc.severity }});">
+        <div class="row-between">
+          <span class="mono" style="font-size:12px; font-weight:700; color:var(--{{ inc.severity }});">{{ inc.kind }} · {{ inc.title }}</span>
+          <span class="mono muted" style="font-size:12px;">{{ inc.ts }}</span>
+        </div>
+        <div class="muted" style="font-size:12px; margin-top:4px;">{{ inc.detail }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if layers %}
+    <div>
+      <div class="section-label mono">Probe Pipeline (lowest broken layer first · 24h sparklines)</div>
+      <div class="pipeline-grid">
+        {% for l in layers %}
+        <div class="layer-card {{ 'warn' if l.warn else ('' if l.ok else 'fail') }}">
+          <div class="row-between">
+            <span class="mono muted" style="font-size:11px;">{{ l.code }}</span>
+            <span class="dot dot-{{ 'warn' if l.warn else ('ok' if l.ok else 'error') }}"></span>
+          </div>
+          <div style="font-weight:600; font-size:13px;">{{ l.name }}</div>
+          <div class="row-between">
+            <span class="mono tabular" style="font-size:13px; font-weight:600;">{{ l.metric }}</span>
+            {% if l.spark %}
+            <svg class="sparkline" width="104" height="24" viewBox="0 0 104 24"><path d="{{ l.spark }}" /></svg>
+            {% endif %}
+          </div>
+          <div class="mono muted" style="font-size:11px;">{{ l.sub }}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if radios or deco_nodes %}
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:12px;">
+      {% if radios %}
+      <div>
+        <div class="section-label mono">Main Deco Wi-Fi Handshakes (started / finished)</div>
+        <div class="table-wrap">
+          <table class="mono tabular">
+            <thead>
+              <tr><th>Radio</th><th>Started</th><th>Finished</th><th>Disassoc</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {% for r in radios %}
+              <tr>
+                <td>{{ r.radio }}</td>
+                <td>{{ r.handshakes_started }}</td>
+                <td>{{ r.handshakes_finished }}</td>
+                <td>{{ r.disconnects }}</td>
+                <td>
+                  {% if r.is_stuck %}
+                    <span class="badge badge-mono tone-warn">STUCK</span>
+                  {% else %}
+                    <span class="badge badge-mono tone-ok">OK</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if deco_nodes %}
+      <div>
+        <div class="section-label mono">Deco Mesh Nodes ({{ total_deco_clients }} clients)</div>
+        <div class="table-wrap">
+          <table class="mono tabular">
+            <thead>
+              <tr><th>Node</th><th>Total</th><th>2.4</th><th>5</th><th>6</th><th>Wired</th></tr>
+            </thead>
+            <tbody>
+              {% for n in deco_nodes %}
+              <tr>
+                <td style="font-family:var(--sans); font-weight:600;">{{ n.node }}</td>
+                <td>{{ n.cnt }}</td>
+                <td>{{ n.c24 }}</td>
+                <td>{{ n.c5 }}</td>
+                <td>{{ n.c6 }}</td>
+                <td>{{ n.cwired }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if watched_latest %}
+    <div>
+      <div class="section-label mono">Watched Devices (latest cycle)</div>
+      <div class="table-wrap">
+        <table class="mono tabular">
+          <thead><tr><th>Device</th><th>Host</th><th>Latency</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for w in watched_latest %}
+            <tr>
+              <td style="font-family:var(--sans); font-weight:600;">{{ w.device }}</td>
+              <td class="muted">{{ w.host }}</td>
+              <td>{{ '%.1f ms'|format(w.ms) if w.ms is not none else '—' }}</td>
+              <td>
+                {% if w.ms is not none %}
+                  <span class="badge badge-mono tone-ok">UP</span>
+                {% else %}
+                  <span class="badge badge-mono tone-error">DOWN</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- ==================== PHONE (<768px): CALM HOME UTILITY ==================== -->
+  <div class="mobile-only stack">
+    <div class="hero tone-{{ tone }}">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span class="dot dot-{{ tone }}"></span>
+        <h2>{{ headline }}</h2>
+      </div>
+      <p>{{ summary }}</p>
+      {% if latest %}
+      <div class="muted mono" style="font-size:11px; margin-top:8px;">Updated {{ latest.ts }}</div>
+      {% endif %}
+    </div>
+
+    {% if open_incidents %}
+    <div class="stack" style="gap:8px;">
+      <div class="section-label">Needs Attention</div>
+      {% for inc in open_incidents %}
+      <div class="card card-compact" style="border-color: var(--{{ inc.severity }});">
+        <div style="font-weight:600; font-size:13px;">{{ inc.title }}</div>
+        <div class="muted" style="font-size:12px; margin-top:3px;">{{ inc.detail }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if layers %}
+    <div>
+      <div class="section-label">Connection Layers (24h)</div>
+      <div class="stack" style="gap:8px;">
+        {% for l in layers %}
+        <div class="card card-compact row-between">
+          <div>
+            <div style="font-weight:600; font-size:13px;">{{ l.name }}</div>
+            <div style="font-size:12px; color:var(--{{ 'warn' if l.warn else ('ok' if l.ok else 'error') }});" class="tabular">
+              {{ 'Passing' if l.ok else ('Degraded' if l.warn else 'Failing') }} · {{ l.metric }}
+            </div>
+          </div>
+          {% if l.spark %}
+          <svg class="sparkline" width="104" height="24" viewBox="0 0 104 24"><path d="{{ l.spark }}" /></svg>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if deco_nodes or radios %}
+    <div>
+      <div class="section-label">Deco Mesh &amp; Wi-Fi Radios</div>
+      <div class="stack" style="gap:8px;">
+        {% for n in deco_nodes %}
+        <div class="card card-compact row-between">
+          <div>
+            <div style="font-weight:600; font-size:13px;">{{ n.node }}</div>
+            <div class="muted" style="font-size:12px;">{{ n.cnt }} clients (5G: {{ n.c5 }}, 2.4G: {{ n.c24 }}{% if n.cwired %}, Wired: {{ n.cwired }}{% endif %})</div>
+          </div>
+          <span class="badge tone-ok">Online</span>
+        </div>
+        {% endfor %}
+        {% for r in radios %}
+        <div class="card card-compact row-between" style="{{ 'border-color:var(--warn);' if r.is_stuck else '' }}">
+          <div>
+            <div style="font-weight:600; font-size:13px;">Main Deco {{ r.radio }} radio</div>
+            <div class="muted mono" style="font-size:12px;">Handshakes: {{ r.handshakes_started }} started / {{ r.handshakes_finished }} finished</div>
+          </div>
+          <span class="badge tone-{{ 'warn' if r.is_stuck else 'ok' }}">{{ 'Stuck' if r.is_stuck else 'OK' }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Shared Recent Events Preview -->
+  {% if recent_events %}
+  <div>
+    <div class="row-between" style="margin-bottom:8px;">
+      <div class="section-label" style="margin:0;">Recent Events</div>
+      <a href="/history" style="font-size:12px;">Full history →</a>
+    </div>
+    <div class="event-list">
+      {% for e in recent_events[:5] %}
+      <div class="event-item">
+        <span class="dot dot-{{ e.severity }}" style="margin-top:5px;"></span>
+        <div class="event-body">
+          <div class="event-head">
+            <span class="mono" style="font-size:12px; font-weight:600;">{{ e.event_type }}</span>
+            <span class="mono muted" style="font-size:11px;">{{ e.ts }}</span>
+          </div>
+          <div class="event-msg">{{ e.message }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+</div>

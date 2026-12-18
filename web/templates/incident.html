@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · netmon{% endblock %}
+{% block mobile_meta %}Snapshot{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row-between">
+    <h1 class="mono" style="margin:0; font-size:15px;">{{ name }}</h1>
+    <a href="/history" style="font-size:12px;">← Back to History</a>
+  </div>
+  <pre class="snapshot">{{ content }}</pre>
+</div>
+{% endblock %}
