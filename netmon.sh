@@ -38,6 +38,7 @@ WATCH_DOWN_AFTER=2
 WATCH_LINK_LOCAL=1
 DECO_PASSWORD=""
 DECO_INTERVAL=180
+SPEEDTEST_INTERVAL=3600
 [ -f "$DIR/netmon.conf" ] && . "$DIR/netmon.conf"
 
 EVENTS="$LOGDIR/events.log"
@@ -319,6 +320,11 @@ while :; do
   # Deco mesh poll, in the background so a slow router never delays sampling
   if [ -n "$DECO_PASSWORD" ] && [ -n "$gw" ] && [ $((cycle % (DECO_INTERVAL / INTERVAL))) -eq 1 ]; then
     /usr/bin/python3 -I "$DIR/deco.py" --poll >> "$LOGDIR/deco-errors.log" 2>&1 &
+  fi
+
+  # Periodic Internet bandwidth test (background, only while healthy)
+  if [ "$state" = "OK" ] && [ "${SPEEDTEST_INTERVAL:-0}" -gt 0 ] && [ $((cycle % (SPEEDTEST_INTERVAL / INTERVAL))) -eq 1 ]; then
+    /usr/bin/python3 -I "$DIR/speedtest_probe.py" >> "$LOGDIR/speedtest-errors.log" 2>&1 &
   fi
 
   # Housekeeping that only makes sense while healthy

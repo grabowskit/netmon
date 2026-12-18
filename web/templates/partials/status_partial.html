@@ -259,6 +259,11 @@
   </div>
   {% endif %}
 
+  <!-- 24h Internet Bandwidth (Down / Up Mbps) -->
+  {% set bw_next_url = '/' %}
+  {% set show_time_of_day = false %}
+  {% include "partials/bandwidth_card.html" %}
+
   <!-- Shared Recent Events Preview -->
   {% if recent_events %}
   <div>

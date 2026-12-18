@@ -67,11 +67,11 @@ def test_incremental_import_is_idempotent(tmp_path: Path):
     db = tmp_path / "netmon.db"
 
     first = import_all(tmp_path, db)
-    assert first == {"probes": 2, "watched": 2, "deco_clients": 2, "deco_wifi": 2, "events": 3}
+    assert first == {"probes": 2, "watched": 2, "deco_clients": 2, "deco_wifi": 2, "speedtests": 0, "events": 3}
 
     # Re-running with no new lines imports 0 rows
     second = import_all(tmp_path, db)
-    assert second == {"probes": 0, "watched": 0, "deco_clients": 0, "deco_wifi": 0, "events": 0}
+    assert second == {"probes": 0, "watched": 0, "deco_clients": 0, "deco_wifi": 0, "speedtests": 0, "events": 0}
 
     # Appending a new row imports only the delta
     with (tmp_path / "logs" / "netmon-2026-12-17-v2.csv").open("a", encoding="utf-8") as f:

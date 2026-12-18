@@ -113,6 +113,17 @@ CREATE TABLE IF NOT EXISTS device_macs (
     FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_device_macs_device_id ON device_macs (device_id);
+
+CREATE TABLE IF NOT EXISTS speedtests (
+    ts TEXT PRIMARY KEY,
+    tool TEXT DEFAULT '',
+    down_mbps REAL NOT NULL,
+    up_mbps REAL NOT NULL,
+    ping_ms REAL,
+    rpm REAL,
+    server TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_speedtests_ts ON speedtests (ts);
 """
 
 

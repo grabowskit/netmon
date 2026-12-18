@@ -32,6 +32,11 @@
   </div>
   {% endif %}
 
+  <!-- Internet Bandwidth (Down / Up Mbps) + Time-of-Day Breakdown -->
+  {% set bw_next_url = '/history?window=' ~ window ~ '&category=' ~ category %}
+  {% set show_time_of_day = true %}
+  {% include "partials/bandwidth_card.html" %}
+
   <!-- Watched Devices Reachability -->
   {% if watched_summary %}
   <div>
