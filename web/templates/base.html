@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}netmon{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script defer src="/static/poll.js"></script>
+</head>
+<body>
+  <!-- Phone Top Bar (Calm Home Utility) -->
+  <header class="mobile-topbar">
+    <a href="/" class="brand" style="text-decoration:none;">
+      <span class="dot dot-{{ tone|default('info') }}"></span>
+      <span>netmon</span>
+    </a>
+    <span class="muted mono" style="font-size:12px;">{% block mobile_meta %}LAN{% endblock %}</span>
+  </header>
+
+  <div class="app-shell">
+    <!-- Desktop Sidebar (Signal NOC Console) -->
+    <aside class="desktop-sidebar">
+      <a href="/" class="noc-logo" style="text-decoration:none; color:var(--fg);">
+        <span class="noc-mark">NM</span>
+        <span class="mono" style="font-size:13px; font-weight:600;">netmon://lan</span>
+      </a>
+      <nav class="noc-nav">
+        <a href="/" class="{{ 'active' if active_page == 'status' else '' }}">
+          <span>Status</span>
+          <span class="muted">10s</span>
+        </a>
+        <a href="/history" class="{{ 'active' if active_page == 'history' else '' }}">
+          <span>History</span>
+        </a>
+      </nav>
+      <div class="noc-footer">
+        Phase 1 · Read-only<br />
+        macOS LAN monitor
+      </div>
+    </aside>
+
+    <main class="main-wrap">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <!-- Phone Bottom Tab Bar (Calm Home Utility) -->
+  <nav class="mobile-bottom-nav">
+    <a href="/" class="{{ 'active' if active_page == 'status' else '' }}">Status</a>
+    <a href="/history" class="{{ 'active' if active_page == 'history' else '' }}">History</a>
+  </nav>
+</body>
+</html>

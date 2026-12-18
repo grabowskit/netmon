@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}History · netmon{% endblock %}
+{% block mobile_meta %}{{ anchor_day }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="filter-bar">
+    <div>
+      <h1 style="margin:0; font-size:17px;">History &amp; Daily Summary</h1>
+      <div class="muted" style="font-size:12px;">Replaces <span class="mono">report.sh</span> · showing {{ 'last 7 days ending ' + anchor_day if window == '7d' else anchor_day }}</div>
+    </div>
+    <div class="chip-group">
+      <a class="chip {{ 'active' if window == 'today' else '' }}" href="/history?window=today&category={{ category }}">Daily</a>
+      <a class="chip {{ 'active' if window == '7d' else '' }}" href="/history?window=7d&category={{ category }}">Weekly (7d)</a>
+    </div>
+  </div>
+
+  <!-- Category filters -->
+  <div class="chip-group">
+    {% for key, label in [('all','All Events'),('outage','Outages'),('radio','Wi-Fi Radios'),('device','Watched / Link-Local'),('deco','Deco Clients')] %}
+      <a class="chip {{ 'active' if category == key else '' }}" href="/history?window={{ window }}&category={{ key }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+
+  <!-- Probe State Summary -->
+  {% if state_breakdown %}
+  <div class="chip-group">
+    {% for s in state_breakdown %}
+      <span class="badge badge-mono tone-{{ 'ok' if s.state == 'OK' else ('warn' if s.state == 'DEGRADED' else 'error') }}">
+        {{ s.state }}: {{ s.cnt }}
+      </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Watched Devices Reachability -->
+  {% if watched_summary %}
+  <div>
+    <div class="section-label">Watched Devices Reachability</div>
+    <div class="table-wrap">
+      <table class="mono tabular">
+        <thead>
+          <tr><th>Device</th><th>Host</th><th>Reachable</th><th>Missed</th><th>Avg</th><th>Max</th></tr>
+        </thead>
+        <tbody>
+          {% for w in watched_summary %}
+          <tr>
+            <td style="font-family:var(--sans); font-weight:600;">{{ w.device }}</td>
+            <td class="muted">{{ w.host }}</td>
+            <td>{{ '%.1f%%'|format(w.reachable_pct) }}</td>
+            <td>{{ w.missed }}</td>
+            <td>{{ '%.1f ms'|format(w.avg_ms) if w.avg_ms is not none else '—' }}</td>
+            <td>{{ '%.1f ms'|format(w.max_ms) if w.max_ms is not none else '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Deco Radio Totals -->
+  {% if wifi_summary %}
+  <div>
+    <div class="section-label">Main Deco Wi-Fi Handshakes</div>
+    <div class="table-wrap">
+      <table class="mono tabular">
+        <thead><tr><th>Radio</th><th>Started</th><th>Finished</th><th>Disconnects</th></tr></thead>
+        <tbody>
+          {% for r in wifi_summary %}
+          <tr>
+            <td>{{ r.radio }}</td>
+            <td>{{ r.started }}</td>
+            <td>{{ r.finished }}</td>
+            <td>{{ r.disconnects }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Event Timeline -->
+  <div>
+    <div class="section-label">Timeline ({{ events|length }})</div>
+    {% if events %}
+    <div class="event-list">
+      {% for e in events %}
+      <div class="event-item">
+        <span class="dot dot-{{ e.severity }}" style="margin-top:5px;"></span>
+        <div class="event-body">
+          <div class="event-head">
+            <span class="mono" style="font-size:12px; font-weight:600;">{{ e.event_type }}</span>
+            <span class="mono muted" style="font-size:11px;">{{ e.ts }}</span>
+          </div>
+          <div class="event-msg">{{ e.message }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card muted" style="font-size:13px;">No matching events in this window.</div>
+    {% endif %}
+  </div>
+
+  <!-- Incident Snapshots -->
+  {% if snapshots %}
+  <div>
+    <div class="section-label">Incident Snapshots ({{ snapshots|length }})</div>
+    <div class="card" style="display:flex; flex-direction:column; gap:8px;">
+      {% for s in snapshots %}
+      <div class="row-between">
+        <a href="/incidents/{{ s.name }}" class="mono" style="font-size:12px;">{{ s.name }}</a>
+        <span class="mono muted" style="font-size:11px;">{{ (s.size / 1024)|round(1) }} KB</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

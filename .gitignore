@@ -24,3 +24,10 @@ notes/
 .DS_Store
 
 __pycache__/
+.pytest_cache/
+.venv/
+web/.venv/
+*.db
+*.db-wal
+*.db-shm
+

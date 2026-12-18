@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Status · netmon{% endblock %}
+{% block mobile_meta %}{% if total_deco_clients %}{{ total_deco_clients }} clients{% else %}LAN{% endif %}{% endblock %}
+{% block content %}
+<div id="status-live" data-poll-url="/partials/status" data-poll-ms="10000">
+  {% include "partials/status_partial.html" %}
+</div>
+{% endblock %}
