@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sqlite3
 from pathlib import Path
@@ -135,16 +136,26 @@ def get_db_path() -> Path:
     return Path(os.environ.get("NETMON_DB", str(DEFAULT_DB_PATH))).resolve()
 
 
-def connect(db_path: Path | None = None) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: Path | None = None):
+    """Context manager that commits on success, rolls back on error, and ALWAYS closes the connection."""
     path = db_path or get_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=15.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    return conn
+    conn.execute("PRAGMA busy_timeout=15000;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db(db_path: Path | None = None) -> None:
     with connect(db_path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         conn.executescript(SCHEMA_SQL)
