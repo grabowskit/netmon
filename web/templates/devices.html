@@ -4,56 +4,63 @@
 {% block content %}
 <div class="stack">
 
-  <!-- Header + Scan Now -->
+  <!-- Header + Scan Now / Refresh OUI -->
   <div class="filter-bar">
     <div>
-      <h1 style="margin:0; font-size:17px;">Household Devices ({{ total_count }})</h1>
+      <h1 style="margin:0; font-size:17px;">Network Devices ({{ total_count }})</h1>
       <div class="muted" style="font-size:12px;">
         {% if scanned %}
-          Active LAN scan completed (Bonjour, SSDP, NetBIOS, Roku ECP, OUI).
+          Active LAN scan completed (IEEE OUI, Reverse DNS, Bonjour, SSDP, NetBIOS, Roku, Cast, Sonos, HTTP).
+        {% elif oui_updated %}
+          Downloaded latest IEEE OUI database ({{ oui_status.entries }} vendors) and re-matched devices.
+        {% elif oui_error %}
+          Could not download IEEE OUI CSV (offline or IEEE unreachable) — continuing with local {{ oui_status.source }}.
         {% else %}
-          Keyed on MAC + Apple private-address matching · click any device for raw probe evidence.
+          Local {{ oui_status.source }} ({{ oui_status.entries }} vendors, {{ oui_status.updated }}) · click any device for raw probe evidence.
         {% endif %}
       </div>
     </div>
-    <form method="post" action="/devices/scan" style="margin:0;">
-      <button type="submit" class="btn btn-primary">Scan LAN now</button>
-    </form>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <form method="post" action="/devices/refresh-oui" style="margin:0;">
+        <button type="submit" class="btn">Refresh IEEE OUI</button>
+      </form>
+      <form method="post" action="/devices/scan" style="margin:0;">
+        <button type="submit" class="btn btn-primary">Scan LAN now</button>
+      </form>
+    </div>
   </div>
 
-  <!-- Inventory Seeding / Review Progress Banner -->
+  <!-- Known / Unknown Review Progress Banner -->
   {% if total_count > 0 and unknown_count > 0 %}
   <div class="card card-compact stack" style="gap:8px; border-color: var(--warn);">
     <div class="row-between" style="flex-wrap:wrap;">
       <div style="font-size:13px; font-weight:600;">
-        Inventory review: {{ labeled_count }} of {{ total_count }} devices labeled
-        <span class="badge tone-warn" style="margin-left:6px;">{{ unknown_count }} unknown</span>
+        Inventory: {{ known_count }} known · {{ unknown_count }} unknown
       </div>
       <a href="/devices?status=unknown" style="font-size:12px;">Show only unknown →</a>
     </div>
     <div class="progress-track">
-      <div class="progress-fill" style="width: {{ ((labeled_count / total_count) * 100)|round(0)|int }}%;"></div>
+      <div class="progress-fill" style="width: {{ ((known_count / total_count) * 100)|round(0)|int }}%;"></div>
     </div>
   </div>
   {% elif total_count > 0 %}
   <div class="card card-compact row-between" style="border-color: var(--ok);">
-    <span style="font-size:13px; font-weight:600; color:var(--ok);">All {{ total_count }} devices have an owner or guest label.</span>
-    <span class="badge tone-ok">Inventory complete</span>
+    <span style="font-size:13px; font-weight:600; color:var(--ok);">All {{ total_count }} devices are marked known.</span>
+    <span class="badge tone-ok">All known</span>
   </div>
   {% endif %}
 
   <!-- Filters + Search -->
   <div class="filter-bar">
     <div class="chip-group">
-      {% for o in ['all', 'Unknown', 'Thomas', 'Lorie', 'Ian', 'Shared', 'Guest'] %}
-      <a class="chip {{ 'active' if filter_owner.lower() == o.lower() else '' }}"
-         href="/devices?owner={{ o }}&node={{ filter_node }}&status={{ filter_status }}&q={{ filter_q }}">
-        {{ 'All' if o == 'all' else o }}
+      {% for st, label in [('all', 'All'), ('unknown', 'Unknown'), ('known', 'Known')] %}
+      <a class="chip {{ 'active' if filter_status == st else '' }}"
+         href="/devices?status={{ st }}&node={{ filter_node }}&q={{ filter_q }}">
+        {{ label }}
       </a>
       {% endfor %}
     </div>
     <form method="get" action="/devices" style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:0;">
-      <input type="hidden" name="owner" value="{{ filter_owner }}" />
       <input type="hidden" name="status" value="{{ filter_status }}" />
       {% if nodes %}
       <select name="node" class="select" style="width:auto; padding:5px 8px; font-size:12px;" onchange="this.form.submit()">
@@ -63,8 +70,8 @@
         {% endfor %}
       </select>
       {% endif %}
-      <input type="search" name="q" value="{{ filter_q }}" placeholder="Search name, IP, MAC, maker…"
-             class="input" style="width:200px; padding:5px 9px; font-size:12px;" />
+      <input type="search" name="q" value="{{ filter_q }}" placeholder="Search name, vendor, IP, MAC…"
+             class="input" style="width:210px; padding:5px 9px; font-size:12px;" />
       <button type="submit" class="btn btn-sm">Filter</button>
     </form>
   </div>
@@ -85,19 +92,18 @@
       <table>
         <thead>
           <tr>
-            <th>Device / Confidence</th>
-            <th>Owner</th>
+            <th>Device &amp; Description</th>
             <th>Type</th>
-            <th>Maker / OS</th>
+            <th>Vendor / OS</th>
             <th>Node &amp; Band</th>
             <th>IP / MAC</th>
-            <th>Status / Quick Action</th>
+            <th>Status</th>
           </tr>
         </thead>
         <tbody>
           {% for d in devices %}
           <tr class="device-row">
-            <td style="white-space:normal; min-width:190px;">
+            <td style="white-space:normal; min-width:220px;">
               <a href="/devices/{{ d.id }}" style="font-weight:600; color:var(--fg);">{{ d.nickname }}</a>
               {% if d.is_private_mac %}
                 <span class="badge badge-mono tone-info" style="font-size:10px; padding:1px 5px; margin-left:4px;">PRIV</span>
@@ -107,49 +113,33 @@
               {% endif %}
               <div class="muted" style="font-size:11px;">{{ d.confidence_note or d.hostname }}</div>
             </td>
-            <td class="mono">{{ d.owner }}</td>
             <td class="mono muted">{{ d.device_type }}</td>
-            <td style="white-space:normal; min-width:140px;">
+            <td style="white-space:normal; min-width:150px;">
               <div>{{ d.maker or '—' }}</div>
               <div class="muted" style="font-size:11px;">{{ d.os_guess or '—' }}{% if d.uptime_text %} · up {{ d.uptime_text }}{% endif %}</div>
             </td>
-            <td class="mono">{{ d.last_node or '—' }}<div class="muted" style="font-size:11px;">{{ d.last_band or '—' }}</div></td>
+            <td class="mono">{{ d.last_node or '—' }}<div class="muted" style="font-size:11px;">{{ d.band_label }}</div></td>
             <td class="mono">
               {{ d.last_ip or '—' }}
               <div class="muted" style="font-size:11px;">{{ d.primary_mac }}</div>
             </td>
             <td>
-              {% if d.suggested_merge_device_id and d.status == 'unknown' %}
+              {% if d.suggested_merge_device_id and not d.is_known %}
               <form method="post" action="/devices/{{ d.id }}/confirm-merge" style="display:inline-flex; gap:4px; align-items:center; margin:0;">
                 <input type="hidden" name="target_device_id" value="{{ d.suggested_merge_device_id }}" />
                 <input type="hidden" name="next_url" value="/devices" />
                 <button type="submit" class="btn btn-sm btn-primary" title="Merge rotated MAC into {{ d.target_nickname }}">
-                  Confirm {{ d.target_nickname }}?
+                  Merge → {{ d.target_nickname }}
                 </button>
               </form>
-              {% elif d.status == 'unknown' %}
-              <div style="display:flex; gap:4px; flex-wrap:wrap;">
-                <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
-                  <input type="hidden" name="owner" value="Thomas" />
-                  <input type="hidden" name="status" value="trusted" />
-                  <input type="hidden" name="next_url" value="/devices" />
-                  <button type="submit" class="btn btn-sm btn-primary">Thomas</button>
-                </form>
-                <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
-                  <input type="hidden" name="owner" value="Shared" />
-                  <input type="hidden" name="status" value="trusted" />
-                  <input type="hidden" name="next_url" value="/devices" />
-                  <button type="submit" class="btn btn-sm">Shared</button>
-                </form>
-                <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
-                  <input type="hidden" name="owner" value="Guest" />
-                  <input type="hidden" name="status" value="guest" />
-                  <input type="hidden" name="next_url" value="/devices" />
-                  <button type="submit" class="btn btn-sm">Guest</button>
-                </form>
-              </div>
+              {% elif not d.is_known %}
+              <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
+                <input type="hidden" name="status" value="known" />
+                <input type="hidden" name="next_url" value="/devices" />
+                <button type="submit" class="btn btn-sm btn-primary">Mark Known</button>
+              </form>
               {% else %}
-              <span class="badge badge-mono tone-{{ 'ok' if d.status == 'trusted' else ('warn' if d.status == 'guest' else 'error') }}">{{ d.status }}</span>
+              <span class="badge badge-mono tone-ok">known</span>
               {% endif %}
             </td>
           </tr>
@@ -159,43 +149,37 @@
     </div>
   </div>
 
-  <!-- ==================== PHONE (<768px): CALM OWNER-GROUPED CARDS ==================== -->
+  <!-- ==================== PHONE (<768px): CALM KNOWN/UNKNOWN CARDS ==================== -->
   <div class="mobile-only stack">
-    {% for grp_owner, items in grouped_devices %}
+    {% for grp_label, items in grouped_devices %}
     <div>
-      <div class="section-label">{{ grp_owner }} ({{ items|length }})</div>
+      <div class="section-label">{{ grp_label }} ({{ items|length }})</div>
       <div class="list-card">
         {% for d in items %}
         <div class="list-row" style="flex-direction:column; align-items:stretch; gap:8px;">
           <a href="/devices/{{ d.id }}" style="display:flex; justify-content:space-between; gap:8px; color:var(--fg); text-decoration:none;">
             <div style="min-width:0;">
               <div style="font-weight:600; font-size:13px;">{{ d.nickname }}</div>
-              <div class="muted" style="font-size:12px;">{{ d.last_node or '—' }} · {{ d.last_band or '—' }} · {{ d.maker or d.device_type }}</div>
+              <div class="muted" style="font-size:12px;">{{ d.confidence_note or (d.maker or d.device_type) }}</div>
+              <div class="muted mono" style="font-size:11px;">{{ d.last_node or '—' }} · {{ d.band_label }}</div>
             </div>
             <div style="text-align:right; flex-shrink:0;">
               <div class="mono" style="font-size:12px;">{{ d.last_ip or '—' }}</div>
-              <div class="muted" style="font-size:11px;">{{ d.os_guess or d.status }}</div>
+              <div class="muted" style="font-size:11px;">{{ d.os_guess or d.status_label }}</div>
             </div>
           </a>
-          {% if d.suggested_merge_device_id and d.status == 'unknown' %}
+          {% if d.suggested_merge_device_id and not d.is_known %}
           <form method="post" action="/devices/{{ d.id }}/confirm-merge" style="display:flex; gap:6px; margin:0;">
             <input type="hidden" name="target_device_id" value="{{ d.suggested_merge_device_id }}" />
             <input type="hidden" name="next_url" value="/devices" />
-            <button type="submit" class="btn btn-sm btn-primary">Confirm {{ d.target_nickname }} (new MAC)?</button>
+            <button type="submit" class="btn btn-sm btn-primary">Merge with {{ d.target_nickname }}?</button>
           </form>
-          {% elif d.status == 'unknown' %}
+          {% elif not d.is_known %}
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
-              <input type="hidden" name="owner" value="Thomas" />
-              <input type="hidden" name="status" value="trusted" />
+              <input type="hidden" name="status" value="known" />
               <input type="hidden" name="next_url" value="/devices" />
-              <button type="submit" class="btn btn-sm btn-primary">Claim (Thomas)</button>
-            </form>
-            <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
-              <input type="hidden" name="owner" value="Guest" />
-              <input type="hidden" name="status" value="guest" />
-              <input type="hidden" name="next_url" value="/devices" />
-              <button type="submit" class="btn btn-sm">Mark Guest</button>
+              <button type="submit" class="btn btn-sm btn-primary">Mark Known</button>
             </form>
             <a href="/devices/{{ d.id }}" class="btn btn-sm">Details</a>
           </div>

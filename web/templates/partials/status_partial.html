@@ -245,10 +245,9 @@
           </form>
           {% else %}
           <form method="post" action="/devices/{{ d.id }}/quick-claim" style="margin:0;">
-            <input type="hidden" name="owner" value="Guest" />
-            <input type="hidden" name="status" value="guest" />
+            <input type="hidden" name="status" value="known" />
             <input type="hidden" name="next_url" value="/" />
-            <button type="submit" class="btn btn-sm">Mark Guest</button>
+            <button type="submit" class="btn btn-sm btn-primary">Mark Known</button>
           </form>
           {% endif %}
           <a href="/devices/{{ d.id }}" class="btn btn-sm">Inspect</a>
@@ -280,7 +279,20 @@
             <span class="mono" style="font-size:12px; font-weight:600;">{{ e.event_type }}</span>
             <span class="mono muted" style="font-size:11px;">{{ e.ts }}</span>
           </div>
-          <div class="event-msg">{{ e.message }}</div>
+          <div class="event-msg">
+            {% if e.device_label %}
+              {% if e.device_id %}
+                <a href="/devices/{{ e.device_id }}" style="font-weight:600; color:var(--fg);">{{ e.device_label }}</a>
+              {% else %}
+                <strong style="color:var(--fg);">{{ e.device_label }}</strong>
+              {% endif %}
+              —
+            {% endif %}
+            {{ e.display_message }}
+          </div>
+          {% if e.device_meta %}
+          <div class="mono muted" style="font-size:11px; margin-top:2px;">{{ e.device_meta }}</div>
+          {% endif %}
         </div>
       </div>
       {% endfor %}

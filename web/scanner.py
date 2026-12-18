@@ -1,12 +1,14 @@
-"""Read-only local network device scanner and household inventory sync (Phase 2).
+"""Read-only local network device scanner and inventory sync.
 
-Combines Deco client snapshots with cheap, read-only LAN probes:
+Combines Deco client snapshots with cheap, read-only LAN protocols:
 - Private-address (randomized MAC) detection
-- IEEE OUI manufacturer lookup
-- Bonjour / mDNS service discovery (macOS dns-sd when available)
-- SSDP / UPnP M-SEARCH + local XML description fetch
+- Full IEEE OUI manufacturer lookup + hardware category hints
+- Reverse DNS / local mDNS PTR (`socket.gethostbyaddr`)
+- Bonjour / mDNS browse + service TXT record resolution (`dns-sd` on macOS)
+- SSDP / UPnP M-SEARCH + local XML description (`friendlyName`, `manufacturer`, `modelName`, `modelNumber`)
 - NetBIOS / SMB NBSTAT name query (UDP 137)
-- Roku ECP /query/device-info (HTTP 8060)
+- Roku ECP (`:8060/query/device-info`), Google Cast (`:8008/setup/eureka_info`),
+  Sonos (`:1400/xml/device_description.xml`), and HTTP `<title>` / `Server` banner
 """
 
 from __future__ import annotations
@@ -20,12 +22,11 @@ import struct
 import subprocess
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .db import connect, get_db_path, get_netmon_dir, init_db
-from .oui import is_private_mac, lookup_maker, normalize_mac
+from .oui import is_private_mac, lookup_maker, normalize_mac, vendor_hint
 
 SSDP_ADDR = ("239.255.255.250", 1900)
 SSDP_REQUEST = (
@@ -36,6 +37,9 @@ SSDP_REQUEST = (
     "ST: ssdp:all\r\n\r\n"
 ).encode("ascii")
 
+GENERIC_NAME_RE = re.compile(r"^(?:device[_-]?\w+|unknown.*|client[_-]?\w+|android-[0-9a-f]+|esp[_-][0-9a-f]+|localhost|\s*)$", re.IGNORECASE)
+TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
 
 def _is_private_ip(ip: str) -> bool:
     try:
@@ -43,6 +47,21 @@ def _is_private_ip(ip: str) -> bool:
         return addr.is_private and not addr.is_loopback
     except ValueError:
         return False
+
+
+def is_generic_name(name: str | None) -> bool:
+    """Return True if the Deco/router name is a generic placeholder like Device_7217 or empty."""
+    if not name or not name.strip():
+        return True
+    s = name.strip()
+    if GENERIC_NAME_RE.match(s):
+        return True
+    # Bare MAC or IP used as name
+    if re.match(r"^[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}$", s):
+        return True
+    if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", s):
+        return True
+    return False
 
 
 def format_uptime(seconds: int | None) -> str:
@@ -58,8 +77,26 @@ def format_uptime(seconds: int | None) -> str:
     return f"{mins}m"
 
 
+def probe_rdns(ip: str, timeout_s: float = 0.4) -> dict[str, str] | None:
+    """Reverse DNS / local mDNS PTR lookup for a LAN IP."""
+    if not _is_private_ip(ip):
+        return None
+    old_to = socket.getdefaulttimeout()
+    try:
+        socket.setdefaulttimeout(timeout_s)
+        host, _aliases, _ = socket.gethostbyaddr(ip)
+        host = (host or "").strip().rstrip(".")
+        if host and host != ip:
+            return {"hostname": host, "short_name": host.split(".")[0]}
+    except Exception:
+        return None
+    finally:
+        socket.setdefaulttimeout(old_to)
+    return None
+
+
 def _fetch_ssdp_xml(location: str, timeout_s: float = 0.8) -> dict[str, str]:
-    """Fetch a local LAN SSDP device description XML and extract maker/model/friendlyName."""
+    """Fetch a local LAN SSDP device description XML and extract maker/model/version."""
     try:
         from urllib.parse import urlparse
 
@@ -73,7 +110,7 @@ def _fetch_ssdp_xml(location: str, timeout_s: float = 0.8) -> dict[str, str]:
         info: dict[str, str] = {}
         for elem in root.iter():
             tag = elem.tag.split("}")[-1]
-            if tag in ("friendlyName", "manufacturer", "modelName", "modelDescription") and elem.text:
+            if tag in ("friendlyName", "manufacturer", "modelName", "modelNumber", "modelDescription") and elem.text:
                 info.setdefault(tag, elem.text.strip())
         return info
     except Exception:
@@ -122,10 +159,9 @@ def probe_ssdp(timeout_s: float = 1.2) -> dict[str, dict[str, Any]]:
 
 
 def probe_netbios(ip: str, timeout_s: float = 0.4) -> dict[str, str] | None:
-    """Query UDP 137 NBSTAT for a Windows/NAS NetBIOS computer name."""
+    """Query UDP 137 NBSTAT for a Windows/NAS/Mac NetBIOS computer name."""
     if not _is_private_ip(ip):
         return None
-    # Standard NetBIOS Node Status Request for wildcard "*"
     query = (
         b"\xa2\x48\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00"
         b"\x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00"
@@ -167,9 +203,8 @@ def probe_roku_ecp(ip: str, timeout_s: float = 0.5) -> dict[str, Any] | None:
     """Read-only Roku External Control Protocol device-info lookup (port 8060)."""
     if not _is_private_ip(ip):
         return None
-    url = f"http://{ip}:8060/query/device-info"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "netmon-scanner/1.0"})
+        req = urllib.request.Request(f"http://{ip}:8060/query/device-info", headers={"User-Agent": "netmon-scanner/1.0"})
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             if resp.status != 200:
                 return None
@@ -178,7 +213,7 @@ def probe_roku_ecp(ip: str, timeout_s: float = 0.5) -> dict[str, Any] | None:
         if root.tag != "device-info":
             return None
         fields: dict[str, Any] = {}
-        for tag in ("user-device-name", "model-name", "friendly-model-name", "software-version", "uptime"):
+        for tag in ("user-device-name", "model-name", "friendly-model-name", "model-number", "software-version", "uptime"):
             el = root.find(tag)
             if el is not None and el.text:
                 fields[tag] = el.text.strip()
@@ -193,12 +228,84 @@ def probe_roku_ecp(ip: str, timeout_s: float = 0.5) -> dict[str, Any] | None:
         return None
 
 
-def probe_bonjour(timeout_s: float = 1.2) -> dict[str, dict[str, Any]]:
+def probe_chromecast(ip: str, timeout_s: float = 0.45) -> dict[str, Any] | None:
+    """Read-only Google Cast / Nest device info on port 8008."""
+    if not _is_private_ip(ip):
+        return None
+    try:
+        req = urllib.request.Request(f"http://{ip}:8008/setup/eureka_info", headers={"User-Agent": "netmon-scanner/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read(32768).decode("utf-8", errors="replace"))
+        detail = data.get("detail") or {}
+        out = {
+            "name": data.get("name", ""),
+            "model_name": detail.get("model_name", ""),
+            "manufacturer": detail.get("manufacturer", ""),
+            "version": data.get("cast_build_revision", ""),
+        }
+        return out if any(out.values()) else None
+    except Exception:
+        return None
+
+
+def probe_sonos(ip: str, timeout_s: float = 0.45) -> dict[str, Any] | None:
+    """Read-only Sonos speaker XML description on port 1400."""
+    if not _is_private_ip(ip):
+        return None
+    try:
+        req = urllib.request.Request(f"http://{ip}:1400/xml/device_description.xml", headers={"User-Agent": "netmon-scanner/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            if resp.status != 200:
+                return None
+            root = ET.fromstring(resp.read(65536))
+        out: dict[str, str] = {}
+        for elem in root.iter():
+            tag = elem.tag.split("}")[-1]
+            if tag in ("roomName", "displayName", "modelName", "modelNumber", "softwareVersion") and elem.text:
+                out.setdefault(tag, elem.text.strip())
+        return out or None
+    except Exception:
+        return None
+
+
+def probe_http_banner(ip: str, timeout_s: float = 0.4) -> dict[str, str] | None:
+    """Read-only HTTP GET / on port 80 to capture <title> and Server header (printers, NAS, hubs)."""
+    if not _is_private_ip(ip):
+        return None
+    try:
+        req = urllib.request.Request(f"http://{ip}/", headers={"User-Agent": "netmon-scanner/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            server = (resp.headers.get("Server") or "").strip()
+            body = resp.read(16384).decode("utf-8", errors="replace")
+        m = TITLE_RE.search(body)
+        title = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+        if title and title.lower() in ("index", "home", "login", "404 not found", "403 forbidden", "error"):
+            title = ""
+        if title or server:
+            return {"title": title[:80], "server": server[:80]}
+    except Exception:
+        return None
+    return None
+
+
+def probe_bonjour(timeout_s: float = 1.6) -> dict[str, dict[str, Any]]:
     """Browse common Bonjour services on macOS using dns-sd (best-effort, non-blocking)."""
     if not shutil.which("dns-sd"):
         return {}
-    services = ["_airplay._tcp", "_companion-link._tcp", "_ipp._tcp", "_googlecast._tcp", "_smb._tcp"]
+    services = [
+        "_airplay._tcp",
+        "_companion-link._tcp",
+        "_device-info._tcp",
+        "_ipp._tcp",
+        "_hap._tcp",
+        "_googlecast._tcp",
+        "_smb._tcp",
+        "_http._tcp",
+    ]
     discovered: dict[str, dict[str, Any]] = {}
+    per_svc = max(0.25, timeout_s / len(services))
     for svc in services:
         try:
             proc = subprocess.Popen(
@@ -208,10 +315,10 @@ def probe_bonjour(timeout_s: float = 1.2) -> dict[str, dict[str, Any]]:
                 text=True,
             )
             try:
-                out, _ = proc.communicate(timeout=timeout_s / len(services) + 0.35)
+                out, _ = proc.communicate(timeout=per_svc)
             except subprocess.TimeoutExpired:
                 proc.terminate()
-                out, _ = proc.communicate(timeout=0.5)
+                out, _ = proc.communicate(timeout=0.4)
             for line in out.splitlines():
                 if " Add " not in line:
                     continue
@@ -242,70 +349,113 @@ def infer_identity(
     ssdp: dict[str, Any] | None = None,
     netbios: dict[str, Any] | None = None,
     roku: dict[str, Any] | None = None,
-) -> tuple[str, str, str, str]:
-    """Combine probe evidence into (device_type, os_guess, uptime_text, confidence_note)."""
+    rdns: dict[str, Any] | None = None,
+    chromecast: dict[str, Any] | None = None,
+    sonos: dict[str, Any] | None = None,
+    http_banner: dict[str, Any] | None = None,
+) -> tuple[str, str, str, str, str]:
+    """Combine all probe answers into (best_name, device_type, os_guess, uptime_text, description)."""
     name_low = (deco_name or "").lower()
     b_name = (bonjour or {}).get("name", "")
     b_low = b_name.lower()
+    s_friendly = (ssdp or {}).get("friendlyName", "")
+    s_model = " ".join(x for x in ((ssdp or {}).get("modelName", ""), (ssdp or {}).get("modelNumber", "")) if x).strip()
     s_text = " ".join(
         str((ssdp or {}).get(k, ""))
-        for k in ("friendlyName", "manufacturer", "modelName", "modelDescription", "server")
+        for k in ("friendlyName", "manufacturer", "modelName", "modelNumber", "modelDescription", "server")
     ).lower()
 
     uptime_text = (roku or {}).get("uptime_text", "")
 
+    # Choose the best human-readable name: explicit friendly names from device APIs/Bonjour first,
+    # then non-generic Deco hostname, then NetBIOS / Reverse DNS / HTTP title.
+    rich_names = [
+        (roku or {}).get("user-device-name"),
+        (sonos or {}).get("roomName"),
+        (chromecast or {}).get("name"),
+        s_friendly,
+        b_name,
+    ]
+    fallback_names = [
+        deco_name,
+        (netbios or {}).get("name"),
+        (rdns or {}).get("short_name"),
+        (http_banner or {}).get("title"),
+    ]
+    best_name = ""
+    for cand in rich_names + fallback_names:
+        if cand and not is_generic_name(cand):
+            best_name = cand.strip()
+            break
+
     if roku:
         model = roku.get("friendly-model-name") or roku.get("model-name") or "Roku"
+        mnum = f" ({roku['model-number']})" if roku.get("model-number") else ""
         ver = roku.get("software-version", "")
         os_g = f"Roku OS {ver}".strip()
-        return ("tv", os_g, uptime_text, f"{model}, {os_g} (from Roku ECP API)")
+        return (best_name, "tv", os_g, uptime_text, f"{model}{mnum} · {os_g} (Roku ECP)")
+
+    if sonos:
+        model = sonos.get("displayName") or sonos.get("modelName") or "Sonos Speaker"
+        ver = sonos.get("softwareVersion", "")
+        os_g = f"Sonos OS {ver}".strip()
+        return (best_name, "iot", os_g, uptime_text, f"{model} · {os_g} (Sonos API)")
+
+    if chromecast:
+        model = chromecast.get("model_name") or "Google Cast"
+        ver = chromecast.get("version", "")
+        os_g = f"Cast {ver}".strip()
+        return (best_name, "tv", os_g, uptime_text, f"{model} · {os_g} (Cast API)")
 
     if "fire tv" in s_text or "firetv" in name_low or ("tcl" in maker.lower() and "fire" in s_text):
-        label = f"{maker} TV" if maker and maker != "Private MAC" else "Fire TV"
-        return ("tv", "Fire TV OS", uptime_text, f"{label}, Fire TV OS (from maker and SSDP)")
+        label = s_model or (f"{maker} TV" if maker and maker != "Private MAC" else "Fire TV")
+        return (best_name, "tv", "Fire TV OS", uptime_text, f"{label} · Fire TV OS (SSDP + MAC)")
+
+    if s_model:
+        v_type, _ = vendor_hint(maker)
+        dev_type = v_type or ("tv" if "tv" in s_text else "other")
+        srv = (ssdp or {}).get("server", "")
+        return (best_name, dev_type, srv[:48], uptime_text, f"{maker or (ssdp or {}).get('manufacturer', '')} {s_model} (SSDP)".strip())
 
     if "iphone" in name_low or "iphone" in b_low:
-        src = "Bonjour and Private MAC" if (bonjour and is_private) else ("Bonjour" if bonjour else "hostname")
-        return ("phone", "iOS", uptime_text, f"Apple iPhone (from {src})")
+        src = "Bonjour + Private MAC" if (bonjour and is_private) else ("Private Wi-Fi MAC" if is_private else "hostname")
+        return (best_name, "phone", "iOS", uptime_text, f"Apple iPhone ({src})")
 
     if "ipad" in name_low or "ipad" in b_low:
-        src = "Bonjour and Private MAC" if (bonjour and is_private) else ("Bonjour" if bonjour else "hostname")
-        return ("tablet", "iPadOS", uptime_text, f"Apple iPad (from {src})")
+        src = "Bonjour + Private MAC" if (bonjour and is_private) else ("Private Wi-Fi MAC" if is_private else "hostname")
+        return (best_name, "tablet", "iPadOS", uptime_text, f"Apple iPad ({src})")
 
     if any(k in name_low or k in b_low for k in ("macbook", "imac", "mac-mini", "macmini", "mac studio")):
-        return ("laptop", "macOS", uptime_text, "Apple Mac (from hostname/Bonjour)")
+        return (best_name, "laptop", "macOS", uptime_text, "Apple Mac computer (hostname / Bonjour)")
 
     if "appletv" in name_low or "apple-tv" in name_low or "apple tv" in b_low:
-        return ("tv", "tvOS", uptime_text, "Apple TV (from hostname/Bonjour)")
+        return (best_name, "tv", "tvOS", uptime_text, "Apple TV (hostname / Bonjour)")
 
     if "synology" in maker.lower() or "diskstation" in name_low or (netbios and "diskstation" in netbios.get("name", "").lower()):
-        return ("nas", "Synology DSM", uptime_text, "Synology NAS (from maker and NetBIOS)")
+        return (best_name, "nas", "Synology DSM", uptime_text, "Synology NAS server (MAC + NetBIOS)")
 
-    if any(k in maker.lower() for k in ("brother", "hp", "canon", "epson")) or (bonjour and "_ipp._tcp" in bonjour.get("services", [])):
-        return ("printer", "Printer firmware", uptime_text, f"{maker or 'Network'} printer (from maker/Bonjour)")
-
-    if any(k in maker.lower() for k in ("tcl", "lg", "samsung", "roku", "sony")) and ("tv" in name_low or "tv" in s_text or maker.lower() in ("tcl", "roku")):
-        return ("tv", f"{maker} Smart TV", uptime_text, f"{maker} TV (from MAC maker/SSDP)")
-
-    if any(k in maker.lower() for k in ("espressif", "wyze", "philips hue", "lutron", "ecobee", "sonos")):
-        return ("iot", f"{maker} IoT", uptime_text, f"{maker} smart device (from MAC maker)")
-
-    if "tp-link" in maker.lower() or "deco" in name_low:
-        return ("network", "TP-Link Deco", uptime_text, "TP-Link networking gear (from MAC maker)")
+    if any(k in maker.lower() for k in ("brother", "hp", "hewlett", "canon", "epson")) or (bonjour and "_ipp._tcp" in bonjour.get("services", [])):
+        extra = f" · {http_banner['title']}" if (http_banner and http_banner.get("title")) else ""
+        return (best_name, "printer", "Printer firmware", uptime_text, f"{maker or 'Network'} printer{extra}")
 
     if netbios and netbios.get("name"):
-        return ("laptop", "Windows / SMB", uptime_text, f"Windows/SMB host {netbios['name']} (from NetBIOS)")
+        v_type, v_desc = vendor_hint(maker)
+        wg = f" / {netbios['workgroup']}" if netbios.get("workgroup") else ""
+        return (best_name, v_type or "laptop", "Windows / SMB", uptime_text, f"{v_desc or 'SMB host'} · NetBIOS {netbios['name']}{wg}")
 
-    if maker == "Apple":
-        return ("phone", "Apple OS", uptime_text, "Apple device (from MAC maker)")
+    if http_banner and (http_banner.get("title") or http_banner.get("server")):
+        v_type, v_desc = vendor_hint(maker)
+        detail = http_banner.get("title") or http_banner.get("server")
+        return (best_name, v_type or "other", http_banner.get("server", "")[:48], uptime_text, f"{v_desc or maker or 'Network device'} · HTTP: {detail}")
+
+    if maker and maker != "Private MAC":
+        v_type, v_desc = vendor_hint(maker)
+        return (best_name, v_type or "other", "", uptime_text, f"{v_desc} (MAC OUI: {maker})")
 
     if is_private:
-        return ("phone", "Mobile / Private MAC", uptime_text, "Randomized private MAC (phone, tablet, or Mac)")
+        return (best_name, "phone", "Mobile / Private MAC", uptime_text, "Randomized Private Wi-Fi MAC (phone, tablet, or laptop)")
 
-    if maker:
-        return ("other", "", uptime_text, f"{maker} device (from MAC maker)")
-
-    return ("other", "", uptime_text, "Identified from Deco client list only")
+    return (best_name, "other", "", uptime_text, "Identified from Deco client list only")
 
 
 def _compute_online_since(conn, mac: str, latest_ts: str) -> str:
@@ -331,12 +481,16 @@ def _compute_online_since(conn, mac: str, latest_ts: str) -> str:
 
 
 def _find_private_mac_match(conn, device_id: int, hostname: str, bonjour_name: str) -> int | None:
-    """Look for a trusted inventory entry with the same hostname or Bonjour name."""
-    candidates = [n for n in (_norm_name(hostname), _norm_name(bonjour_name)) if len(n) >= 4]
+    """Look for a known inventory entry with the same non-generic hostname or Bonjour name."""
+    candidates = [
+        _norm_name(n)
+        for n in (hostname, bonjour_name)
+        if n and not is_generic_name(n) and _norm_name(n) not in ("iphone", "ipad", "macbook", "imac") and len(_norm_name(n)) >= 4
+    ]
     if not candidates:
         return None
     rows = conn.execute(
-        "SELECT id, nickname, hostname, bonjour_name FROM devices WHERE id != ? AND status = 'trusted'",
+        "SELECT id, nickname, hostname, bonjour_name FROM devices WHERE id != ? AND status IN ('known', 'trusted')",
         (device_id,),
     ).fetchall()
     for r in rows:
@@ -354,6 +508,10 @@ def sync_inventory(
     bonjour_fn=probe_bonjour,
     netbios_fn=probe_netbios,
     roku_fn=probe_roku_ecp,
+    rdns_fn=probe_rdns,
+    chromecast_fn=probe_chromecast,
+    sonos_fn=probe_sonos,
+    http_fn=probe_http_banner,
 ) -> dict[str, int]:
     """Merge Deco client snapshots and optional LAN probes into the SQLite devices inventory."""
     db = db_path or get_db_path()
@@ -388,18 +546,34 @@ def sync_inventory(
             priv = is_private_mac(mac)
             maker = lookup_maker(mac)
 
-            bonjour_hit = bonjour_map.get(_norm_name(deco_name)) if deco_name else None
+            rdns_hit = rdns_fn(ip) if (run_active_probes and ip) else None
+            bonjour_hit = None
+            for cand in (deco_name, (rdns_hit or {}).get("short_name", "")):
+                if cand and _norm_name(cand) in bonjour_map:
+                    bonjour_hit = bonjour_map[_norm_name(cand)]
+                    break
             ssdp_hit = ssdp_map.get(ip) if ip else None
             netbios_hit = netbios_fn(ip) if (run_active_probes and ip) else None
+
             should_try_roku = run_active_probes and ip and (
-                maker == "Roku"
-                or "roku" in deco_name.lower()
-                or (ssdp_hit and "roku" in str(ssdp_hit.get("server", "")).lower())
+                "roku" in maker.lower() or "roku" in deco_name.lower() or (ssdp_hit and "roku" in str(ssdp_hit.get("server", "")).lower())
             )
             roku_hit = roku_fn(ip) if should_try_roku else None
 
-            dev_type, os_guess, uptime_text, confidence_note = infer_identity(
-                deco_name, maker, priv, bonjour_hit, ssdp_hit, netbios_hit, roku_hit
+            should_try_cast = run_active_probes and ip and (
+                "google" in maker.lower() or (bonjour_hit and "_googlecast._tcp" in bonjour_hit.get("services", []))
+            )
+            cast_hit = chromecast_fn(ip) if should_try_cast else None
+
+            should_try_sonos = run_active_probes and ip and (
+                "sonos" in maker.lower() or (ssdp_hit and "sonos" in str(ssdp_hit.get("server", "")).lower())
+            )
+            sonos_hit = sonos_fn(ip) if should_try_sonos else None
+
+            http_hit = http_fn(ip) if (run_active_probes and ip and not roku_hit and not sonos_hit and not cast_hit) else None
+
+            best_name, dev_type, os_guess, uptime_text, confidence_note = infer_identity(
+                deco_name, maker, priv, bonjour_hit, ssdp_hit, netbios_hit, roku_hit, rdns_hit, cast_hit, sonos_hit, http_hit
             )
             bonjour_name = (bonjour_hit or {}).get("name", "")
             online_since = _compute_online_since(conn, mac, latest_ts)
@@ -408,6 +582,8 @@ def sync_inventory(
                 "deco": {"name": deco_name, "node": node, "band": band, "ip": ip, "ts": latest_ts},
                 "mac_check": {"mac": mac, "is_private_mac": priv, "maker": maker or "Unknown"},
             }
+            if rdns_hit:
+                probes["reverse_dns"] = rdns_hit
             if bonjour_hit:
                 probes["bonjour"] = bonjour_hit
             if ssdp_hit:
@@ -416,8 +592,13 @@ def sync_inventory(
                 probes["netbios"] = netbios_hit
             if roku_hit:
                 probes["roku_ecp"] = roku_hit
+            if cast_hit:
+                probes["chromecast"] = cast_hit
+            if sonos_hit:
+                probes["sonos"] = sonos_hit
+            if http_hit:
+                probes["http_banner"] = http_hit
 
-            # Look up by device_macs alias first, then primary_mac
             alias = conn.execute("SELECT device_id FROM device_macs WHERE mac = ?", (mac,)).fetchone()
             existing = None
             if alias:
@@ -426,7 +607,6 @@ def sync_inventory(
                 existing = conn.execute("SELECT * FROM devices WHERE primary_mac = ?", (mac,)).fetchone()
 
             if existing:
-                # Preserve user-chosen nickname, owner, status, and device_type once labeled
                 existing_probes = {}
                 try:
                     existing_probes = json.loads(existing["probes_json"] or "{}")
@@ -435,8 +615,11 @@ def sync_inventory(
                 existing_probes.update(probes)
 
                 new_nickname = existing["nickname"]
-                if existing["status"] == "unknown" and deco_name and new_nickname.startswith("Unknown "):
-                    new_nickname = deco_name
+                # Upgrade generic placeholder names (e.g. Device_7217) when protocols discover a real name
+                if existing["status"] == "unknown" and best_name and is_generic_name(new_nickname):
+                    new_nickname = best_name
+                elif existing["status"] == "unknown" and is_generic_name(new_nickname) and maker and maker != "Private MAC":
+                    new_nickname = f"{maker} ({mac[-5:]})"
 
                 new_type = existing["device_type"]
                 if new_type == "other" and dev_type != "other":
@@ -493,11 +676,8 @@ def sync_inventory(
                 stats["updated"] += 1
             else:
                 display_name = (
-                    (roku_hit or {}).get("user-device-name")
-                    or (ssdp_hit or {}).get("friendlyName")
-                    or bonjour_name
-                    or deco_name
-                    or (f"Unknown {maker}" if maker and maker != "Private MAC" else f"Unknown {mac[-5:]}")
+                    best_name
+                    or (f"{maker} ({mac[-5:]})" if maker and maker != "Private MAC" else (deco_name or f"Unknown {mac[-5:]}"))
                 )
                 cur = conn.execute(
                     """
@@ -506,7 +686,7 @@ def sync_inventory(
                         maker, hostname, bonjour_name, os_guess, uptime_text, confidence_note,
                         last_node, last_band, last_ip, first_seen, online_since, last_seen,
                         probes_json
-                    ) VALUES (?, ?, 'Unknown', ?, 'unknown', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, '', ?, 'unknown', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         mac, display_name, dev_type, int(priv),

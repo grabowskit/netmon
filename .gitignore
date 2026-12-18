@@ -30,4 +30,7 @@ web/.venv/
 *.db
 *.db-wal
 *.db-shm
+web/data/oui.csv
+web/data/oui.csv.tmp
+
 
